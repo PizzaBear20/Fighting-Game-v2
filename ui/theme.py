@@ -23,7 +23,6 @@ STAT_COLORS = {
     "battleIQ": "#ffcc00",
     "defense": "#ff9f43",
 }
-MOVE_COLORS = {"Health": "#4cd964", "Strength": "#ff6b6b", "Speed": "#00d2d3", "Defense": "#ff9f43"}
 
 # Fonts
 FONT = "Helvetica"

@@ -1,17 +1,21 @@
 import random
 
+from core.moves import STAT_LABELS, moveCost
+
 # Fight settings
 HP_PER_HEALTH = 10      # each health point is worth 10 HP so fights last long enough to watch
 MAX_ROUNDS = 300        # if nobody is knocked out by then, whoever has more HP wins
 CRIT_MULTIPLIER = 1.75  # critical hits do this much more damage
 DEFENSE_SOFTENER = 15   # a fighter with this much defense takes half damage
 MOVE_CHANCE = 0.7       # chance of using a special move when one is ready
+MULTI_HIT_STRENGTH = 0.7  # each multiHit hit uses this much of your strength
+HEAL_BELOW = 0.6        # heal blocks are only worth using below this much HP
 
-# ---------- special moves ----------
+# buffStat/debuffStat stat names -> the fighter's key in this fight
+STAT_KEYS = {"strength": "attack", "defense": "defense", "speed": "speed", "battleIQ": "battleIQ"}
+STAT_SHORT = {"strength": "STR", "defense": "DEF", "speed": "SPD", "battleIQ": "IQ"}
 
-# Stronger moves cost more mana
-def moveCost(move):
-    return 15 + move['bonus']
+# ---------- mana ----------
 
 # How much mana a fighter can hold, and how much they get back each time they attack
 def maxMana(mana):
@@ -20,31 +24,44 @@ def maxMana(mana):
 def manaGain(mana):
     return 4 + mana // 3
 
-# A short line saying what a move does in a fight
-def describeMove(move):
-    bonus = move['bonus']
-    if move['type'] == 'Strength':
-        return f"+{bonus * 3} damage"
-    elif move['type'] == 'Speed':
-        return "2 hits, can't be dodged"
-    elif move['type'] == 'Health':
-        return f"heals {bonus * 8} HP"
-    else:
-        return f"shield blocks {bonus * 6} damage"
-
 # ---------- battle IQ ----------
 
 # A number from 0 to 1 for how much smarter one fighter is than the other
 def iqEdge(mine, theirs):
     return mine / (mine + theirs + 10)
 
-def dodgeChance(defender, attacker):
-    return 0.03 + 0.3 * iqEdge(defender['battleIQ'], attacker['battleIQ'])
+def dodgeChance(defenderIQ, attackerIQ):
+    return 0.03 + 0.3 * iqEdge(defenderIQ, attackerIQ)
 
-def critChance(attacker, defender):
-    return 0.05 + 0.3 * iqEdge(attacker['battleIQ'], defender['battleIQ'])
+def critChance(attackerIQ, defenderIQ):
+    return 0.05 + 0.3 * iqEdge(attackerIQ, defenderIQ)
 
-# Works out the whole fight ahead of time. The fight window then plays it back as an animation
+# ---------- status effects ----------
+
+# A short label for a status, like "BURN 3" or "+4 STR 2". The number at the end is turns left
+def statusLabel(status):
+    effect = status['effect']
+    if effect == 'burn':
+        return f"BURN {status['turns']}"
+    if effect == 'freeze':
+        return f"FROZEN {status['turns']}"
+    sign = "+" if effect == 'buffStat' else "-"
+    return f"{sign}{status['amount']} {STAT_SHORT[status['stat']]} {status['turns']}"
+
+# A line for the fight log saying what a newly added status does
+def describeStatus(status, targetName):
+    effect = status['effect']
+    turns = status['turns']
+    turnsText = f"{turns} turn" if turns == 1 else f"{turns} turns"
+    if effect == 'burn':
+        return f"{targetName} is burning ({status['power']} a turn for {turnsText})"
+    if effect == 'freeze':
+        return f"{targetName} is frozen for {turnsText}"
+    change = "up" if effect == 'buffStat' else "down"
+    return f"{targetName}'s {STAT_LABELS[status['stat']]} is {change} {status['amount']} for {turnsText}"
+
+# Works out the whole fight ahead of time. The fight window then plays it back as an animation.
+# Each round one fighter takes a turn. An event in the list says what happened that turn
 def simulateFight(character1, character2):
     fighters = []
     for character in (character1, character2):
@@ -64,81 +81,191 @@ def simulateFight(character1, character2):
     hp = [fighters[0]['maxHP'], fighters[1]['maxHP']]
     mp = [0, 0]
     shield = [0, 0]
-    totalSpeed = fighters[0]['speed'] + fighters[1]['speed']
+    # burns, freezes, buffs and debuffs on each fighter. They count down on that fighter's turns
+    statuses = [[], []]
     events = []
 
-    # Lands one hit on the defender. Defense makes it smaller and a shield soaks it up first
-    def strike(event, rawDamage):
-        defender = 1 - event['attacker']
-        softened = DEFENSE_SOFTENER / (DEFENSE_SOFTENER + fighters[defender]['defense'])
+    # A stat with buffs and debuffs counted. key is 'attack', 'defense', 'speed' or 'battleIQ'
+    def stat(i, key):
+        value = fighters[i][key]
+        for status in statuses[i]:
+            if status['effect'] in ('buffStat', 'debuffStat') and STAT_KEYS[status['stat']] == key:
+                if status['effect'] == 'buffStat':
+                    value += status['amount']
+                else:
+                    value -= status['amount']
+        return max(1, value)
+
+    def isFrozen(i):
+        return any(status['effect'] == 'freeze' for status in statuses[i])
+
+    # Lands one hit on the defender. Defense makes it smaller and a shield soaks it up first.
+    # Hits that canDodge can also be dodged or be critical hits
+    def strike(event, rawDamage, canDodge):
+        attacker = event['attacker']
+        defender = 1 - attacker
+        hit = {'damage': 0, 'blocked': 0, 'crit': False, 'dodged': False}
+        event['hits'].append(hit)
+        if canDodge and random.random() < dodgeChance(stat(defender, 'battleIQ'), stat(attacker, 'battleIQ')):
+            hit['dodged'] = True
+            return
+        if canDodge and random.random() < critChance(stat(attacker, 'battleIQ'), stat(defender, 'battleIQ')):
+            hit['crit'] = True
+            rawDamage *= CRIT_MULTIPLIER
+        softened = DEFENSE_SOFTENER / (DEFENSE_SOFTENER + stat(defender, 'defense'))
         damage = max(1, round(rawDamage * random.uniform(0.8, 1.2) * softened))
         blocked = min(shield[defender], damage)
         shield[defender] -= blocked
         hp[defender] = max(0, hp[defender] - (damage - blocked))
-        event['hits'].append(damage - blocked)
-        event['blocked'] += blocked
+        hit['damage'] = damage - blocked
+        hit['blocked'] = blocked
+
+    # Puts a status from a block on the target
+    def addStatus(target, block, event):
+        status = dict(block)
+        if block['effect'] == 'freeze':
+            # freezing someone who is already frozen makes it last longer
+            for oldStatus in statuses[target]:
+                if oldStatus['effect'] == 'freeze':
+                    oldStatus['turns'] += block['turns']
+                    event['applied'].append({'target': target, 'status': status})
+                    return
+        statuses[target].append(status)
+        event['applied'].append({'target': target, 'status': dict(status)})
+
+    # ---------- what each block does in this fight ----------
+    # Each one gets the fighter using the move, the block and the event to fill in
+
+    def doDamage(i, block, event):
+        if hp[1 - i] > 0:
+            strike(event, stat(i, 'attack') + block['power'], canDodge=True)
+
+    def doMultiHit(i, block, event):
+        for count in range(block['hits']):
+            if hp[1 - i] > 0:
+                strike(event, stat(i, 'attack') * MULTI_HIT_STRENGTH + block['power'], canDodge=False)
+
+    def doHeal(i, block, event):
+        amount = min(block['power'], fighters[i]['maxHP'] - hp[i])
+        hp[i] += amount
+        event['heal'] += amount
+
+    def doShield(i, block, event):
+        shield[i] += block['power']
+        event['shieldGain'] += block['power']
+
+    def doStatusOnEnemy(i, block, event):
+        addStatus(1 - i, block, event)
+
+    def doStatusOnSelf(i, block, event):
+        addStatus(i, block, event)
+
+    blockActions = {
+        'damage': doDamage,
+        'multiHit': doMultiHit,
+        'heal': doHeal,
+        'shield': doShield,
+        'burn': doStatusOnEnemy,
+        'freeze': doStatusOnEnemy,
+        'buffStat': doStatusOnSelf,
+        'debuffStat': doStatusOnEnemy,
+    }
+
+    # Whether a block would do anything useful right now
+    def blockIsUseful(i, block):
+        effect = block['effect']
+        if effect not in blockActions:
+            return False
+        if effect == 'heal':
+            return hp[i] <= fighters[i]['maxHP'] * HEAL_BELOW
+        if effect == 'shield':
+            return shield[i] == 0
+        if effect == 'freeze':
+            return not isFrozen(1 - i)
+        return True
 
     # Picks a special move the fighter can afford and that makes sense right now, or None
     def chooseMove(i):
-        fighter = fighters[i]
         usable = []
-        for move in fighter['moves']:
+        for move in fighters[i]['moves']:
             if moveCost(move) > mp[i]:
                 continue
-            if move['type'] == 'Health' and hp[i] > fighter['maxHP'] * 0.6:
-                continue
-            if move['type'] == 'Defense' and shield[i] > 0:
+            if not any(blockIsUseful(i, block) for block in move['blocks']):
                 continue
             usable.append(move)
         if usable and random.random() < MOVE_CHANCE:
             return random.choice(usable)
         return None
 
-    # Each round one fighter attacks. The faster you are, the more often you get the attack
+    # Burns hurt and statuses count down at the start of the fighter's own turn.
+    # Returns True if the fighter is frozen and loses this turn
+    def startTurn(i, event):
+        frozen = False
+        for status in statuses[i]:
+            if status['effect'] == 'burn' and hp[i] > 0:
+                burnDamage = min(hp[i], status['power'])
+                hp[i] -= burnDamage
+                event['burn'] += burnDamage
+            elif status['effect'] == 'freeze':
+                frozen = True
+            status['turns'] -= 1
+        return frozen
+
+    # Statuses that have run out are taken off at the end of the turn
+    def endTurn(event):
+        for i in (0, 1):
+            for status in statuses[i]:
+                if status['turns'] <= 0:
+                    event['ended'].append({'target': i, 'status': status})
+            statuses[i] = [status for status in statuses[i] if status['turns'] > 0]
+
+    # The faster you are, the more often you get the turn
     while hp[0] > 0 and hp[1] > 0 and len(events) < MAX_ROUNDS:
-        if random.randrange(1, totalSpeed + 1) <= fighters[0]['speed']:
+        speed0 = stat(0, 'speed')
+        if random.randrange(1, speed0 + stat(1, 'speed') + 1) <= speed0:
             attacker = 0
         else:
             attacker = 1
         defender = 1 - attacker
         me = fighters[attacker]
         them = fighters[defender]
-        mp[attacker] = min(me['maxMP'], mp[attacker] + manaGain(me['mana']))
-        event = {'attacker': attacker, 'kind': 'hit', 'move': None, 'hits': [], 'blocked': 0, 'heal': 0, 'shieldGain': 0}
+        event = {'attacker': attacker, 'kind': 'hit', 'move': None, 'hits': [], 'heal': 0, 'shieldGain': 0,
+                 'burn': 0, 'applied': [], 'ended': []}
 
-        move = chooseMove(attacker)
-        if move is not None:
-            mp[attacker] -= moveCost(move)
-            event['kind'] = 'move'
-            event['move'] = move
-            bonus = move['bonus']
-            if move['type'] == 'Strength':
-                strike(event, me['attack'] + bonus * 3)
-            elif move['type'] == 'Speed':
-                for count in range(2):
-                    if hp[defender] > 0:
-                        strike(event, me['attack'] * 0.7 + bonus * 1.5)
-            elif move['type'] == 'Health':
-                event['heal'] = min(bonus * 8, me['maxHP'] - hp[attacker])
-                hp[attacker] += event['heal']
-            else:
-                event['shieldGain'] = bonus * 6
-                shield[attacker] += event['shieldGain']
-        elif random.random() < dodgeChance(them, me):
-            event['kind'] = 'dodge'
-        elif random.random() < critChance(me, them):
-            event['kind'] = 'crit'
-            strike(event, me['attack'] * CRIT_MULTIPLIER)
+        frozen = startTurn(attacker, event)
+        if hp[attacker] == 0:
+            event['kind'] = 'burnedOut'
+        elif frozen:
+            event['kind'] = 'frozen'
         else:
-            strike(event, me['attack'])
+            mp[attacker] = min(me['maxMP'], mp[attacker] + manaGain(me['mana']))
+            move = chooseMove(attacker)
+            if move is not None:
+                mp[attacker] -= moveCost(move)
+                event['kind'] = 'move'
+                event['move'] = move
+                # blocks happen in order. Fights skip blocks they don't know
+                for block in move['blocks']:
+                    action = blockActions.get(block['effect'])
+                    if action is not None:
+                        action(attacker, block, event)
+            else:
+                strike(event, stat(attacker, 'attack'), canDodge=True)
+                if event['hits'][0]['dodged']:
+                    event['kind'] = 'dodge'
+                elif event['hits'][0]['crit']:
+                    event['kind'] = 'crit'
 
+        endTurn(event)
         # getting hit builds a little mana too
-        if event['hits']:
+        if any(not hit['dodged'] for hit in event['hits']):
             mp[defender] = min(them['maxMP'], mp[defender] + 2)
-        event['damage'] = sum(event['hits'])
+        event['damage'] = sum(hit['damage'] for hit in event['hits'])
+        event['blocked'] = sum(hit['blocked'] for hit in event['hits'])
         event['hp'] = list(hp)
         event['mp'] = list(mp)
         event['shield'] = list(shield)
+        event['statuses'] = [[dict(status) for status in statuses[i]] for i in (0, 1)]
         events.append(event)
 
     if hp[0] > hp[1]:

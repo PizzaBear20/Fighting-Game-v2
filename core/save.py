@@ -2,12 +2,13 @@ import json
 import os
 
 from core.character import Character, UNASSIGNED
+from core.moves import convertOldMove
 
 # The save sits next to FightingGame.py
 SAVE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "save_data.json")
 
 # The version of the save format this game writes. Saves from before versions were added count as 1
-SAVE_VERSION = 2
+SAVE_VERSION = 3
 
 
 # Raised when the save can't be read. By then the broken file has been renamed to brokenFile
@@ -28,9 +29,16 @@ def upgradeToVersion2(data):
     for characterData in data["characters"]:
         characterData.setdefault("owner", UNASSIGNED)
 
+# Version 3 built special moves out of effect blocks. Old {name, type, bonus} moves become
+# a one block move that is just as strong
+def upgradeToVersion3(data):
+    for characterData in data["characters"]:
+        characterData["specialMoves"] = [convertOldMove(move) for move in characterData.get("specialMoves", [])]
+
 # version a save is at -> the step that upgrades it to the next version
 UPGRADES = {
     1: upgradeToVersion2,
+    2: upgradeToVersion3,
 }
 
 # Runs the upgrade steps one at a time until the save data is at SAVE_VERSION

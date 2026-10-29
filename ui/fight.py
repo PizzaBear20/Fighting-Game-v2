@@ -2,7 +2,8 @@ import random
 import tkinter as tk
 from tkinter import ttk
 
-from core.fight import simulateFight, describeMove, moveCost
+from core.fight import simulateFight, statusLabel, describeStatus
+from core.moves import BLOCKS, STAT_LABELS, describeMove, moveCost, moveColor, blockColor
 from ui import theme
 from ui.drawing import drawArena, drawFighter as drawLook, readable
 
@@ -19,6 +20,8 @@ class FightWindow:
     CRIT_COLOR = "#ff8c42"
     DODGE_COLOR = "#7fd6ff"
     HEAL_COLOR = "#4cd964"
+    BURN_COLOR = BLOCKS["burn"]["color"]
+    FREEZE_COLOR = BLOCKS["freeze"]["color"]
 
     # onFinish(historyEvent) is called once the fight has a result
     def __init__(self, parent, character1, character2, onFinish):
@@ -64,6 +67,7 @@ class FightWindow:
         self.shownHP = [self.fighters[0]['maxHP'], self.fighters[1]['maxHP']]
         self.shownMP = [0, 0]
         self.shownShield = [0, 0]
+        self.shownStatuses = [[], []]    # burns, freezes, buffs and debuffs shown under each fighter
 
         self.eventsLogged = 0
         self.recorded = False
@@ -149,13 +153,29 @@ class FightWindow:
         x = self.x[i]
         g = self.GROUND - self.lift[i]
         drawLook(self.canvas, x, g, self.fighters[i]['look'], self.facing[i], self.poses[i], tag=tag, flash=self.flash[i])
+        badgeY = g + 22
         if self.shownShield[i] > 0 and self.poses[i] != "down":
             self.canvas.create_oval(x - 62, g - 160, x + 62, g + 12, outline=self.SHIELD_COLOR, width=3, tags=tag)
-            self.canvas.create_text(x, g + 22, text=f"Shield {self.shownShield[i]}", fill=self.SHIELD_COLOR, font=("Helvetica", 10, "bold"), tags=tag)
+            self.canvas.create_text(x, badgeY, text=f"Shield {self.shownShield[i]}", fill=self.SHIELD_COLOR, font=("Helvetica", 10, "bold"), tags=tag)
+            badgeY += 15
+        if self.shownStatuses[i] and self.poses[i] != "down":
+            self.drawStatuses(i, x, badgeY, tag)
         if self.poses[i] == "down":
             self.canvas.create_text(x, g - 70, text=self.fighters[i]['name'], fill=self.KO_COLOR, font=("Helvetica", 12, "bold"), tags=tag)
         else:
             self.canvas.create_text(x, g - 168, text=self.fighters[i]['name'], fill=self.colors[i], font=("Helvetica", 12, "bold"), tags=tag)
+
+    # One row of status labels like "BURN 2  +4 STR 3", centered under the fighter
+    def drawStatuses(self, i, x, y, tag):
+        c = self.canvas
+        rowTag = f"statusRow{i}"
+        left = 0
+        for status in self.shownStatuses[i]:
+            item = c.create_text(left, y, text=statusLabel(status), anchor="w", fill=blockColor(status),
+                                 font=("Helvetica", 9, "bold"), tags=(tag, rowTag))
+            bbox = c.bbox(item)
+            left = bbox[2] + 8
+        c.move(rowTag, x - (left - 8) / 2, 0)
 
     def announce(self, text, color="#ffd34d"):
         c = self.canvas
@@ -170,33 +190,76 @@ class FightWindow:
         self.logText.config(state=tk.DISABLED)
 
     def logEvent(self, event):
-        attacker = self.fighters[event['attacker']]['name']
-        defenderIndex = 1 - event['attacker']
+        attackerIndex = event['attacker']
+        attacker = self.fighters[attackerIndex]['name']
+        defenderIndex = 1 - attackerIndex
         defender = self.fighters[defenderIndex]['name']
         hpLeft = event['hp'][defenderIndex]
         move = event['move']
-        if event['kind'] == 'dodge':
-            text = f"{attacker} attacks but {defender} dodges!"
-        elif move is not None and move['type'] == 'Health':
-            text = f"{attacker} uses {move['name']} and heals {event['heal']} HP ({event['hp'][event['attacker']]} HP)"
-        elif move is not None and move['type'] == 'Defense':
-            text = f"{attacker} uses {move['name']} and raises a {event['shieldGain']} point shield"
-        else:
-            if move is not None:
-                hits = f" in {len(event['hits'])} hits" if len(event['hits']) > 1 else ""
-                text = f"{attacker} uses {move['name']}! {defender} takes {event['damage']} damage{hits}"
-            elif event['kind'] == 'crit':
+        sentences = []
+        if event['burn']:
+            sentences.append(f"{attacker} takes {event['burn']} burn damage ({event['hp'][attackerIndex]} HP left)")
+
+        if event['kind'] == 'burnedOut':
+            sentences.append(f"{attacker} is knocked out!")
+        elif event['kind'] == 'frozen':
+            sentences.append(f"{attacker} is frozen and can't move!")
+        elif event['kind'] == 'dodge':
+            sentences.append(f"{attacker} attacks but {defender} dodges!")
+        elif move is None:
+            if event['kind'] == 'crit':
                 text = f"CRITICAL HIT! {attacker} hits {defender} for {event['damage']} damage"
             else:
                 text = f"{attacker} hits {defender} for {event['damage']} damage"
-            if event['blocked']:
-                text += f" ({event['blocked']} blocked by shield)"
-            if hpLeft == 0:
-                text += f". {defender} is knocked out!"
-            else:
-                text += f" ({hpLeft} HP left)"
+            sentences.append(text + self.hitsNote(event, defender, hpLeft))
+        else:
+            sentences.append(f"{attacker} uses {move['name']}!")
+            hits = event['hits']
+            if hits:
+                landed = [hit for hit in hits if not hit['dodged']]
+                if not landed:
+                    sentences.append(f"{defender} dodges it")
+                else:
+                    text = f"{defender} takes {event['damage']} damage"
+                    if len(landed) > 1:
+                        text += f" in {len(landed)} hits"
+                    if any(hit['crit'] for hit in landed):
+                        text = "CRITICAL! " + text
+                    if len(landed) < len(hits):
+                        text += f" ({len(hits) - len(landed)} dodged)"
+                    sentences.append(text + self.hitsNote(event, defender, hpLeft))
+            if event['heal']:
+                sentences.append(f"{attacker} heals {event['heal']} HP ({event['hp'][attackerIndex]} HP)")
+            if event['shieldGain']:
+                sentences.append(f"{attacker} raises a {event['shieldGain']} point shield")
+            for applied in event['applied']:
+                sentences.append(describeStatus(applied['status'], self.fighters[applied['target']]['name']))
+
+        for ended in event['ended']:
+            name = self.fighters[ended['target']]['name']
+            sentence = f"{name}'s {BLOCKS[ended['status']['effect']]['name'].lower()} wore off"
+            # two burns running out together only need one line
+            if sentence not in sentences:
+                sentences.append(sentence)
+
+        text = ""
+        for sentence in sentences:
+            if text:
+                text += " " if text.endswith(("!", ".")) else ". "
+            text += sentence
         self.log(text)
         self.eventsLogged += 1
+
+    # Blocked damage and HP left, added to the end of a line about hits
+    def hitsNote(self, event, defender, hpLeft):
+        text = ""
+        if event['blocked']:
+            text += f" ({event['blocked']} blocked by shield)"
+        if hpLeft == 0:
+            text += f". {defender} is knocked out!"
+        else:
+            text += f" ({hpLeft} HP left)"
+        return text
 
     # ---------- animation ----------
 
@@ -219,7 +282,7 @@ class FightWindow:
             self.log(f"{fighter['name']}: {fighter['maxHP']} HP, {fighter['attack']} strength, {fighter['defense']} defense, "
                      f"{fighter['speed']} speed, {fighter['battleIQ']} battle IQ, {fighter['maxMP']} MP")
             for move in fighter['moves'][:3]:
-                self.log(f"   ★ {move['name']} ({move['type']}, {moveCost(move)} MP): {describeMove(move)}")
+                self.log(f"   ★ {move['name']} ({moveCost(move)} MP): {describeMove(move)}")
             if len(fighter['moves']) > 3:
                 self.log(f"   ...and {len(fighter['moves']) - 3} more special moves")
         yield 1000
@@ -238,18 +301,30 @@ class FightWindow:
         move = event['move']
         self.shownMP = list(event['mp'])
         self.drawHealthBars()
-        if move is not None:
-            yield from self.castMove(attacker, move)
-        self.logEvent(event)
+        if event['burn']:
+            yield from self.playBurn(attacker, event)
 
-        if move is not None and move['type'] == 'Health':
-            yield from self.playHeal(attacker, event)
-        elif move is not None and move['type'] == 'Defense':
-            yield from self.playShield(attacker, event)
+        if event['kind'] == 'frozen':
+            self.logEvent(event)
+            yield from self.playFrozen(attacker)
+        elif event['kind'] == 'burnedOut':
+            self.logEvent(event)
         else:
-            yield from self.playAttack(event)
+            if move is not None:
+                yield from self.castMove(attacker, move)
+            self.logEvent(event)
+            # a move's blocks are shown in this order: heal, shield, hits, then new statuses
+            if event['heal']:
+                yield from self.playHeal(attacker, event)
+            if event['shieldGain']:
+                yield from self.playShield(attacker, event)
+            if event['hits']:
+                yield from self.playAttack(event)
+            if event['applied']:
+                yield from self.playStatuses(event)
 
         self.shownShield = list(event['shield'])
+        self.shownStatuses = event['statuses']
         for i in (0, 1):
             self.drawFighter(i)
         yield 150
@@ -259,7 +334,7 @@ class FightWindow:
         c = self.canvas
         x = self.x[i]
         g = self.GROUND
-        color = theme.MOVE_COLORS.get(move['type'], self.colors[i])
+        color = moveColor(move, self.colors[i])
         c.create_text(x + 2, g - 212, text=move['name'], fill="#000000", font=("Helvetica", 16, "bold"), tags="temp")
         c.create_text(x, g - 214, text=move['name'], fill=color, font=("Helvetica", 16, "bold"), tags="temp")
         for frame in range(12):
@@ -305,6 +380,68 @@ class FightWindow:
         yield 300
         c.delete("temp")
 
+    # Text floats up over a fighter
+    def floatText(self, i, text, color, size=18):
+        return self.canvas.create_text(self.x[i], self.GROUND - 190, text=text, fill=color, font=("Helvetica", size, "bold"), tags="temp")
+
+    # The burned fighter flashes and loses HP at the start of their turn
+    def playBurn(self, i, event):
+        c = self.canvas
+        burnText = self.floatText(i, f"-{event['burn']} BURN", self.BURN_COLOR)
+        startHP = self.shownHP[i]
+        endHP = max(0, startHP - event['burn'])
+        frames = 12
+        for frame in range(1, frames + 1):
+            # little flames flicker around the fighter
+            flameX = self.x[i] + random.randint(-35, 35)
+            flameY = self.GROUND - random.randint(10, 130)
+            c.create_oval(flameX - 4, flameY - 6, flameX + 4, flameY + 6, fill=self.BURN_COLOR, outline="", tags="temp")
+            self.flash[i] = frame <= 3
+            c.move(burnText, 0, -2)
+            self.shownHP[i] = startHP + (endHP - startHP) * frame / frames
+            self.drawFighter(i)
+            self.drawHealthBars()
+            yield 35
+        self.flash[i] = False
+        self.shownHP[i] = event['hp'][i]
+        self.drawFighter(i)
+        c.delete("temp")
+
+    # An icy box around the fighter while they lose their turn
+    def playFrozen(self, i):
+        c = self.canvas
+        x = self.x[i]
+        g = self.GROUND
+        self.floatText(i, "FROZEN!", self.FREEZE_COLOR)
+        c.create_rectangle(x - 50, g - 165, x + 50, g + 8, outline=self.FREEZE_COLOR, width=3, tags="temp")
+        for frame in range(8):
+            c.delete("shiver")
+            shiver = 3 if frame % 2 == 0 else -3
+            c.create_rectangle(x - 54 + shiver, g - 169, x + 54 + shiver, g + 12, outline=self.FREEZE_COLOR, dash=(4, 4), tags=("shiver", "temp"))
+            yield 50
+        c.delete("temp")
+
+    # Each new burn, freeze, buff or debuff pops up over the fighter it was put on
+    def playStatuses(self, event):
+        c = self.canvas
+        for applied in event['applied']:
+            status = applied['status']
+            if status['effect'] == 'burn':
+                text = "BURN!"
+            elif status['effect'] == 'freeze':
+                text = "FREEZE!"
+            else:
+                sign = "+" if status['effect'] == 'buffStat' else "-"
+                text = f"{sign}{status['amount']} {STAT_LABELS[status['stat']].upper()}"
+            popup = self.floatText(applied['target'], text, blockColor(status))
+            for frame in range(10):
+                c.move(popup, 0, -2)
+                yield 35
+            c.delete(popup)
+        self.shownStatuses = event['statuses']
+        for i in (0, 1):
+            self.drawFighter(i)
+
     def playAttack(self, event):
         attacker = event['attacker']
         defender = 1 - attacker
@@ -320,20 +457,20 @@ class FightWindow:
             self.drawFighter(attacker)
             yield 25
 
-        if event['kind'] == 'dodge':
-            yield from self.playDodge(defender)
-        else:
-            for number, damage in enumerate(event['hits']):
-                if number > 0:
-                    # pull back and swing again
-                    self.poses[attacker] = "stand"
-                    self.drawFighter(attacker)
-                    yield 60
-                    self.poses[attacker] = "punch"
-                    self.drawFighter(attacker)
-                yield from self.playImpact(event, damage, showBlocked=(number == 0))
-            self.shownHP[defender] = event['hp'][defender]
-            self.drawHealthBars()
+        for number, hit in enumerate(event['hits']):
+            if number > 0:
+                # pull back and swing again
+                self.poses[attacker] = "stand"
+                self.drawFighter(attacker)
+                yield 60
+                self.poses[attacker] = "punch"
+                self.drawFighter(attacker)
+            if hit['dodged']:
+                yield from self.playDodge(defender)
+            else:
+                yield from self.playImpact(event, hit)
+        self.shownHP[defender] = event['hp'][defender]
+        self.drawHealthBars()
 
         # attacker goes back to their spot
         self.poses[attacker] = "stand"
@@ -365,23 +502,24 @@ class FightWindow:
         self.drawFighter(defender)
         c.delete("temp")
 
-    def playImpact(self, event, damage, showBlocked):
+    def playImpact(self, event, hit):
         c = self.canvas
         defender = 1 - event['attacker']
         g = self.GROUND
         move = event['move']
-        big = event['kind'] != 'hit'
-        if event['kind'] == 'crit':
+        damage = hit['damage']
+        big = event['kind'] != 'hit' or hit['crit']
+        if hit['crit']:
             color = self.CRIT_COLOR
             label = f"CRITICAL! -{damage}"
         elif move is not None:
-            color = theme.MOVE_COLORS.get(move['type'], "#ffdd57")
+            color = moveColor(move)
             label = f"-{damage}"
         else:
             color = "#ffdd57"
             label = f"-{damage}"
-        if showBlocked and event['blocked']:
-            label += f"  ({event['blocked']} blocked)"
+        if hit['blocked']:
+            label += f"  ({hit['blocked']} blocked)"
 
         self.poses[defender] = "hit"
         self.flash[defender] = True
@@ -448,6 +586,7 @@ class FightWindow:
                 self.shownHP[i] = self.events[-1]['hp'][i]
                 self.shownMP[i] = self.events[-1]['mp'][i]
                 self.shownShield[i] = self.events[-1]['shield'][i]
+                self.shownStatuses[i] = self.events[-1]['statuses'][i]
             if winner is None:
                 self.poses[i] = "stand"
             elif i == winner:

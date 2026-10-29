@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from core.character import Character, ATTRIBUTE_CHOICES, cleanAttribute, UNASSIGNED
-from core.fight import describeMove, moveCost
+from core.moves import BLOCKS, describeMove, moveCost, movePoints
 from core.players import ownerChoices
 from core.save import saveGame, loadGame, SaveFileError
 from ui import theme
@@ -260,7 +260,8 @@ def updateCard():
             lines = []
             for move in character.specialMoves:
                 lines.append((f"★ {move['name']}", "name"))
-                lines.append((f"   {move['type']} · {moveCost(move)} MP · {describeMove(move)}\n", move['type']))
+                firstBlock = move['blocks'][0]['effect'] if move['blocks'] else "muted"
+                lines.append((f"   {movePoints(move)} pts · {moveCost(move)} MP · {describeMove(move)}\n", firstBlock))
             theme.setText(movesText, lines)
         else:
             theme.setText(movesText, [("No special moves yet. Keep training to unlock them!", "muted")])
@@ -535,8 +536,9 @@ def buildCharactersScreen(parent):
     movesText.grid(row=2, column=0, columnspan=2, sticky="ew")
     movesText.tag_config("name", foreground=theme.TEXT, font=theme.BOLD_FONT)
     movesText.tag_config("muted", foreground=theme.MUTED)
-    for moveType, color in theme.MOVE_COLORS.items():
-        movesText.tag_config(moveType, foreground=color)
+    # each move is colored by its first block
+    for block in BLOCKS.values():
+        movesText.tag_config(block["id"], foreground=block["color"])
 
     actionRow = tk.Frame(cardBody, bg=theme.PANEL)
     actionRow.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(14, 0))

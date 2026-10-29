@@ -1,5 +1,7 @@
 import random
 
+from core.moves import describeMove, movePoints, randomMove
+
 # ---------- how a character looks ----------
 
 # The first choice in each list is the "plain" one
@@ -174,7 +176,7 @@ class Character:
         
     def displayStats(self):
         specialMovesString = "\n".join(
-            [f"Special Move: {move['name']}\n Type: {move['type']}\n Bonus Points: {move['bonus']}" for move in self.specialMoves]
+            [f"Special Move: {move['name']}\n {describeMove(move)}\n Points: {movePoints(move)}" for move in self.specialMoves]
         )
         
         return (
@@ -240,25 +242,11 @@ class Character:
             else:
                 abilityName = random.choice(prefixes) + " " +  random.choice(elements) + " " +  random.choice(suffixes)
         
-            abilityTypeRoll = random.randrange(1,5) #1strength health speed defense
-            if abilityTypeRoll == 1:
-                abilityType = "Strength"
-            elif abilityTypeRoll == 2:
-                abilityType = "Health"
-            elif abilityTypeRoll == 3:
-                abilityType = "Speed"
-            else:
-                abilityType = "Defense"
-
-            bonusPoints = random.randrange(1,self.mana + 1)
-
-            specialMove = {
-                'name': abilityName,
-                'type': abilityType,
-                'bonus': bonusPoints
-            }
+            # the move gets built out of random effect blocks that use up to this many points
+            movePower = random.randrange(1, self.mana + 1)
+            specialMove = randomMove(abilityName, movePower)
             self.specialMoves.append(specialMove)
-            message = f"{self.name} trained and created a special move called {abilityName} which is {abilityType} type move and has {bonusPoints} power!"
+            message = f"{self.name} trained and created a special move called {abilityName}: {describeMove(specialMove)}!"
 
         else:
             if attribute == "random":
@@ -302,7 +290,7 @@ class Character:
     def powerLevel(self):
         powerLevel = self.health + self.strength + self.speed + self.mana + self.battleIQ + self.defense
         for move in self.specialMoves:
-            powerLevel += move['bonus']
+            powerLevel += movePoints(move)
         return powerLevel
 
     # Trains several times in a row and sums up what changed
