@@ -16,6 +16,7 @@ from ui.customize import CustomizeWindow
 from ui.drawing import drawArena, drawFighter, darker, readable
 from ui.fight import FightWindow
 from ui.menu import MainMenu
+from ui.movecreator import MoveCreatorWindow
 from ui.players import PlayersWindow
 from ui.pvp import PvPScreen
 
@@ -285,7 +286,7 @@ def onSpendStatPoint(stat):
 
 def updateCard():
     character = selectedCharacter()
-    cardButtons = [customizeButton, trainButton, trainTenButton, deleteButton]
+    cardButtons = [customizeButton, newMoveButton, trainButton, trainTenButton, deleteButton]
     if character is None:
         nameLabel.config(text="No fighter selected", fg=theme.TEXT)
         subtitleLabel.config(text="Create a fighter to get started")
@@ -307,17 +308,27 @@ def updateCard():
         movesInfoLabel.config(text=movesInfo)
         if character.specialMoves:
             lines = []
-            for move in character.specialMoves:
-                lines.append((f"★ {move['name']}", "name"))
+            for index, move in enumerate(character.specialMoves):
+                lines.append((f"★ {move['name']}", ("name", f"edit{index}")))
+                lines.append(("   ", ""))
+                lines.append(("✎ Edit", ("link", f"edit{index}")))
+                lines.append(("   ", ""))
+                lines.append(("✕ Delete", ("deleteLink", f"delete{index}")))
+                lines.append(("\n", ""))
                 firstBlock = move['blocks'][0]['effect'] if move['blocks'] else "muted"
                 # moves from before levels can be over the budget. They still work
                 overBudget = "  (over budget)" if movePoints(move) > character.moveBudget() else ""
                 lines.append((f"   {movePoints(move)} pts{overBudget} · {moveCost(move)} MP · {describeMove(move)}\n", firstBlock))
+                movesText.tag_bind(f"edit{index}", "<Button-1>", lambda event, index=index: onEditMoveClick(index))
+                movesText.tag_bind(f"delete{index}", "<Button-1>", lambda event, index=index: onDeleteMoveClick(index))
             theme.setText(movesText, lines)
         else:
-            theme.setText(movesText, [("No special moves yet. Keep training to unlock them!", "muted")])
+            theme.setText(movesText, [("No special moves yet. Click ✨ New Move to make one!", "muted")])
         for button in cardButtons:
             button.state(["!disabled"])
+        # fighters from before levels can have more moves than slots
+        if not character.hasFreeMoveSlot():
+            newMoveButton.state(["disabled"])
     drawPortrait()
     drawLevel()
     drawStatBars()
@@ -330,6 +341,40 @@ def onCustomizeClick():
         refreshAll()
         setStatus(f"Saved {character.name}'s new look!", theme.GREEN)
     CustomizeWindow(root, character, onSave)
+
+def onNewMoveClick():
+    character = selectedCharacter()
+    if character is None:
+        return
+    if not character.hasFreeMoveSlot():
+        setStatus(f"All of {character.name}'s move slots are full. Delete a move or level up for another slot.", theme.RED)
+        return
+    def onSave(move):
+        refreshAll()
+        setStatus(f"★ {character.name} created {move['name']}: {describeMove(move)}!", theme.GOLD)
+    MoveCreatorWindow(root, character, onSave)
+
+def onEditMoveClick(index):
+    character = selectedCharacter()
+    if character is None or index >= len(character.specialMoves):
+        return
+    oldName = character.specialMoves[index]["name"]
+    def onSave(move):
+        refreshAll()
+        renamed = f" (now called {move['name']})" if move["name"] != oldName else ""
+        setStatus(f"Saved changes to {oldName}{renamed}.", theme.GREEN)
+    MoveCreatorWindow(root, character, onSave, index)
+
+def onDeleteMoveClick(index):
+    character = selectedCharacter()
+    if character is None or index >= len(character.specialMoves):
+        return
+    name = character.specialMoves[index]["name"]
+    if not messagebox.askyesno("Delete move", f"Delete {character.name}'s {name}? This can't be undone."):
+        return
+    character.deleteMove(index)
+    refreshAll()
+    setStatus(f"{character.name} forgot {name}.")
 
 def onOwnerSelected(event=None):
     character = selectedCharacter()
@@ -344,14 +389,11 @@ def onTrainClick(times):
     if character is None:
         return
     attribute = cleanAttribute(trainAttribute.get())
-    movesBefore = len(character.specialMoves)
     levelBefore = character.level
     message = character.trainMany(attribute, times)
     refreshAll()
     if character.level > levelBefore:
         setStatus("⬆ " + message, theme.GOLD)
-    elif len(character.specialMoves) > movesBefore:
-        setStatus("★ " + message, theme.GOLD)
     else:
         setStatus(message)
 
@@ -445,26 +487,17 @@ def onTrainEveryoneClick():
         messagebox.showerror("Error", "Train between 1 and 100 times")
         return
     attribute = cleanAttribute(trainEveryoneAttribute.get())
-    learned = []
     leveled = []
     for character in characters.values():
-        movesBefore = len(character.specialMoves)
         levelBefore = character.level
         character.trainMany(attribute, times)
-        for move in character.specialMoves[movesBefore:]:
-            learned.append(f"{character.name} ({move['name']})")
         if character.level > levelBefore:
             leveled.append(f"{character.name} (Lv {character.level})")
     refreshAll()
     message = f"Everyone trained {times} time{'s' if times > 1 else ''} in {trainEveryoneAttribute.get()}."
     if leveled:
         message += " Level up! " + ", ".join(leveled) + "."
-    if learned:
-        message += " New special moves: " + ", ".join(learned)
-    if leveled:
         setStatus("⬆ " + message, theme.GOLD)
-    elif learned:
-        setStatus("★ " + message, theme.GOLD)
     else:
         setStatus(message)
 
@@ -526,7 +559,7 @@ def showMode(ScreenClass):
 def buildCharactersScreen(parent):
     # the callbacks above use these widgets, so they have to be globals
     global countsLabel, rosterFilter, rosterCanvas, createCharacterEntry, newOwnerChoice, portraitCanvas, nameLabel, \
-        subtitleLabel, ownerChoice, levelCanvas, statsCanvas, movesInfoLabel, movesText, customizeButton, deleteButton, trainAttribute, trainButton, trainTenButton, matchupCanvas, \
+        subtitleLabel, ownerChoice, levelCanvas, statsCanvas, movesInfoLabel, movesText, customizeButton, newMoveButton, deleteButton, trainAttribute, trainButton, trainTenButton, matchupCanvas, \
         fighter1Choice, fighter2Choice, trainEveryoneTimes, trainEveryoneAttribute, historyText, statusLabel, selectedName
 
     screen = tk.Frame(parent, bg=theme.BG)
@@ -602,10 +635,15 @@ def buildCharactersScreen(parent):
     theme.label(cardBody, "SPECIAL MOVES", fg=theme.MUTED, font=theme.HEADING_FONT).grid(row=1, column=0, columnspan=2, sticky="w", pady=(14, 6))
     movesInfoLabel = theme.label(cardBody, fg=theme.MUTED, font=theme.SMALL_FONT)
     movesInfoLabel.grid(row=1, column=0, columnspan=2, sticky="e", pady=(14, 6))
-    movesText = theme.textBox(cardBody, height=5, width=40)
+    movesText = theme.textBox(cardBody, height=6, width=40)
     movesText.grid(row=2, column=0, columnspan=2, sticky="ew")
     movesText.tag_config("name", foreground=theme.TEXT, font=theme.BOLD_FONT)
     movesText.tag_config("muted", foreground=theme.MUTED)
+    movesText.tag_config("link", foreground=theme.BLUE, font=theme.SMALL_FONT)
+    movesText.tag_config("deleteLink", foreground=theme.MUTED, font=theme.SMALL_FONT)
+    for linkTag in ("link", "deleteLink"):
+        movesText.tag_bind(linkTag, "<Enter>", lambda event: movesText.config(cursor="hand2"))
+        movesText.tag_bind(linkTag, "<Leave>", lambda event: movesText.config(cursor="arrow"))
     # each move is colored by its first block
     for block in BLOCKS.values():
         movesText.tag_config(block["id"], foreground=block["color"])
@@ -614,6 +652,8 @@ def buildCharactersScreen(parent):
     actionRow.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(14, 0))
     customizeButton = ttk.Button(actionRow, text="🎨 Customize Look", style="Gold.TButton", command=onCustomizeClick)
     customizeButton.pack(side="left")
+    newMoveButton = ttk.Button(actionRow, text="✨ New Move", style="Accent.TButton", command=onNewMoveClick)
+    newMoveButton.pack(side="left", padx=(8, 0))
     deleteButton = ttk.Button(actionRow, text="Delete", style="Small.TButton", command=onDeleteClick)
     deleteButton.pack(side="right")
 

@@ -1,7 +1,7 @@
 import random
 
 from core.leveling import STAT_POINTS_PER_LEVEL, TRAINING_XP, moveBudget, moveSlots, xpToNextLevel
-from core.moves import describeMove, movePoints, randomMove
+from core.moves import describeMove, makeBlock, makeMove, moveProblem, movePoints
 
 # ---------- how a character looks ----------
 
@@ -199,99 +199,41 @@ class Character:
         )
     
     def train(self, attribute):
-        # more mana = better chance of learning a special move
-        if self.mana < 10:
-            chanceRange = 101
-        elif self.mana < 20:
-            chanceRange = 91
-        elif self.mana < 30:
-            chanceRange = 81
-        elif self.mana < 40:
-            chanceRange = 71
-        elif self.mana < 50:
-            chanceRange = 61
+        if attribute == "random":
+            attribute = random.choice(["health", "strength", "speed", "mana", "battleIQ", "defense"])
+
+        statBoost = random.randrange(1, 21)
+        if statBoost <= 5:
+            increment = 0
+            message = f"{self.name} trained but did not improve"
+        elif statBoost <= 10:
+            increment = 1
+            message = f"{self.name} trained {attribute} by 1 point"
+        elif statBoost <= 14:
+            increment = 2
+            message = f"{self.name} trained {attribute} by 2 points"
+        elif statBoost <= 17:
+            increment = 3
+            message = f"{self.name} trained {attribute} by 3 points"
+        elif statBoost <= 19:
+            increment = 4
+            message = f"{self.name} trained {attribute} by 4 points"
         else:
-            chanceRange = 51
-        specialAbilityChance = random.randrange(1,chanceRange)
-        if specialAbilityChance == 1:
+            increment = 5
+            message = f"{self.name} trained {attribute} by 5 points"
 
-            prefixes = [
-                "Shadow", "Fire", "Thunder", "Ice", "Mystic", "Solar", "Lunar", "Aqua", "Terra", "Wind",
-                "Dark", "Light", "Storm", "Iron", "Steel", "Golden", "Crystal", "Arcane", "Divine", "Phantom",
-                "Inferno", "Frost", "Electro", "Gravity", "Spectral", "Void", "Nebula", "Galactic", "Titan", "Venom",
-                "Blazing", "Frozen", "Electric", "Mystical", "Celestial", "Enchanted", "Fiery", "Silent", "Ethereal", "Obsidian",
-                "Radiant", "Corrupted", "Sacred", "Vengeful", "Ancient", "Eternal", "Shattered", "Omnipotent", "Astral", "Dread"
-            ]
-
-            elements = [
-                "Dragon", "Phoenix", "Tiger", "Wolf", "Eagle", "Serpent", "Griffin", "Leviathan", "Basilisk", "Unicorn",
-                "Flame", "Crystal", "Shadow", "Star", "Moon", "Sun", "Stone", "Storm", "Thunder", "Blizzard",
-                "Inferno", "Glacier", "Tempest", "Hurricane", "Tornado", "Meteor", "Nebula", "Quasar", "Vortex", "Galaxy",
-                "Mystic", "Arcane", "Celestial", "Ether", "Chaos", "Aura", "Spirit", "Void", "Illusion", "Mirage",
-                "Specter", "Frost", "Volt", "Inferno", "Nebula", "Cosmos", "Phantom", "Aether", "Rift", "Oblivion",
-                "Berserker", "Oracle", "Warrior", "Mage", "Sentinel", "Guardian", "Champion", "Knight", "Assassin", "Vanguard"
-            ]
-
-            suffixes = [
-                "Blast", "Strike", "Wave", "Fury", "Roar", "Blade", "Storm", "Flare", "Punch", "Rage",
-                "Slash", "Burst", "Beam", "Surge", "Claw", "Crash", "Dash", "Howl", "Shock", "Quake",
-                "Vortex", "Torrent", "Bolt", "Gale", "Blaze", "Nova", "Slam", "Sting", "Wrath", "Pulse",
-                "Inferno", "Eruption", "Cascade", "Maelstrom", "Explosion", "Onslaught", "Cataclysm", "Tempest", "Tornado", "Hurricane",
-                "Blitz", "Frenzy", "Crush", "Rampage", "Strike", "Charge", "Assault", "Volley", "Sweep", "Crush"
-            ]
-
-            nameFormat = random.randrange(1,5) #1 = PE 2# =PS #3 = ES #4 = PES
-            if nameFormat == 1:
-                abilityName = random.choice(prefixes) + " " + random.choice(elements)
-            elif nameFormat == 2:
-                abilityName = random.choice(prefixes) + " " +  random.choice(suffixes)
-            elif nameFormat == 3:
-                abilityName = random.choice(elements) + " " +  random.choice(suffixes)
-            else:
-                abilityName = random.choice(prefixes) + " " +  random.choice(elements) + " " +  random.choice(suffixes)
-        
-            # the move gets built out of random effect blocks that use up to this many points
-            movePower = random.randrange(1, self.mana + 1)
-            specialMove = randomMove(abilityName, movePower)
-            self.specialMoves.append(specialMove)
-            message = f"{self.name} trained and created a special move called {abilityName}: {describeMove(specialMove)}!"
-
-        else:
-            if attribute == "random":
-                attribute = random.choice(["health", "strength", "speed", "mana", "battleIQ", "defense"])
-
-            statBoost = random.randrange(1, 21)
-            if statBoost <= 5:
-                increment = 0
-                message = f"{self.name} trained but did not improve"
-            elif statBoost <= 10:
-                increment = 1
-                message = f"{self.name} trained {attribute} by 1 point"
-            elif statBoost <= 14:
-                increment = 2
-                message = f"{self.name} trained {attribute} by 2 points"
-            elif statBoost <= 17:
-                increment = 3
-                message = f"{self.name} trained {attribute} by 3 points"
-            elif statBoost <= 19:
-                increment = 4
-                message = f"{self.name} trained {attribute} by 4 points"
-            else:
-                increment = 5
-                message = f"{self.name} trained {attribute} by 5 points"
-
-            if attribute == "health":
-                self.health += increment
-            elif attribute == "strength":
-                self.strength += increment
-            elif attribute == "speed":
-                self.speed += increment
-            elif attribute == "mana":
-                self.mana += increment
-            elif attribute == "battleIQ":
-                self.battleIQ += increment
-            elif attribute == "defense":
-                self.defense += increment
+        if attribute == "health":
+            self.health += increment
+        elif attribute == "strength":
+            self.strength += increment
+        elif attribute == "speed":
+            self.speed += increment
+        elif attribute == "mana":
+            self.mana += increment
+        elif attribute == "battleIQ":
+            self.battleIQ += increment
+        elif attribute == "defense":
+            self.defense += increment
 
         self.gainXP(TRAINING_XP)
         return message
@@ -331,10 +273,46 @@ class Character:
     def moveSlots(self):
         return moveSlots(self.level)
 
+    # ---------- special moves ----------
+
+    # Fighters from before levels can have more moves than slots. They keep them
+    def hasFreeMoveSlot(self):
+        return len(self.specialMoves) < self.moveSlots()
+
+    # Why this move can't be saved, or None if it can. index is the move being changed,
+    # or None for a new move (which needs a free slot)
+    def moveProblem(self, move, index=None):
+        problem = moveProblem(move, self.moveBudget())
+        if problem:
+            return problem
+        if index is None and not self.hasFreeMoveSlot():
+            return f"All {self.moveSlots()} move slots are full"
+        name = move["name"].strip().lower()
+        for otherIndex, other in enumerate(self.specialMoves):
+            if otherIndex != index and other["name"].strip().lower() == name:
+                return f"{self.name} already has a move called {other['name']}"
+        return None
+
+    # Adds the move, or replaces the one at index. Raises ValueError if it can't be saved
+    def saveMove(self, move, index=None):
+        problem = self.moveProblem(move, index)
+        if problem:
+            raise ValueError(problem)
+        # rebuild the blocks so every setting is there and inside its min and max
+        blocks = [makeBlock(**block) for block in move["blocks"]]
+        move = makeMove(move["name"].strip(), blocks)
+        if index is None:
+            self.specialMoves.append(move)
+        else:
+            self.specialMoves[index] = move
+        return move
+
+    def deleteMove(self, index):
+        return self.specialMoves.pop(index)
+
     # Trains several times in a row and sums up what changed
     def trainMany(self, attribute, times):
         before = {stat: getattr(self, stat) for stat in STAT_NAMES}
-        movesBefore = len(self.specialMoves)
         levelBefore = self.level
         lastMessage = ""
         for count in range(times):
@@ -354,12 +332,7 @@ class Character:
             message = f"{self.name} trained {times} times: " + ", ".join(gains)
         else:
             message = f"{self.name} trained {times} times but did not improve"
-        newMoves = [move['name'] for move in self.specialMoves[movesBefore:]]
-        message += f" (+{TRAINING_XP * times} XP)"
-        if newMoves:
-            message += ". Learned " + ", ".join(newMoves) + "!"
-        else:
-            message += "."
+        message += f" (+{TRAINING_XP * times} XP)."
         return message + levelUp
 
     # Saving and loading

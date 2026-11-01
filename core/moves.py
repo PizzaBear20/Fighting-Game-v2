@@ -6,10 +6,15 @@ import random
 # How a block plays out is up to each fight system (core/fight.py is the turn-based one).
 #
 # To add a new block, add one entry to BLOCKS with addBlock(). Then teach the fight
-# systems what it does. Fights skip blocks they don't know yet.
+# systems what it does. Fights skip blocks they don't know yet. The Move Creator
+# (ui/movecreator.py) builds its controls from BLOCKS, so the new block shows up there too.
 
 # Mana a move costs on top of its points
 BASE_MANA_COST = 15
+
+# Limits for moves made in the Move Creator
+MAX_BLOCKS = 5
+MAX_MOVE_NAME_LENGTH = 30
 
 # Stats that buffStat and debuffStat can change
 BUFF_STATS = ["strength", "defense", "speed", "battleIQ"]
@@ -22,9 +27,14 @@ STAT_LABELS = {"strength": "strength", "defense": "defense", "speed": "speed", "
 def numberSetting(low, high):
     return {"min": low, "max": high}
 
-# A setting that is one of a few choices, like which stat to buff
-def choiceSetting(choices):
-    return {"choices": list(choices)}
+# A setting that is one of a few choices, like which stat to buff. labels can give a
+# choice a nicer name to show on screen, like "battle IQ" for "battleIQ"
+def choiceSetting(choices, labels=None):
+    return {"choices": list(choices), "labels": dict(labels or {})}
+
+# How a setting's value is shown on screen
+def settingValueLabel(setting, value):
+    return setting.get("labels", {}).get(value, str(value))
 
 
 # ---------- the blocks ----------
@@ -79,12 +89,12 @@ addBlock("freeze", "Freeze", "#7fd6ff",
          lambda b: f"freezes the enemy for {plural(b['turns'], 'turn')}")
 
 addBlock("buffStat", "Buff", "#ffd34d",
-         {"stat": choiceSetting(BUFF_STATS), "amount": numberSetting(1, 30), "turns": numberSetting(1, 5)},
+         {"stat": choiceSetting(BUFF_STATS, STAT_LABELS), "amount": numberSetting(1, 30), "turns": numberSetting(1, 5)},
          lambda b: b["amount"] * b["turns"] / 3,
          lambda b: f"+{b['amount']} {STAT_LABELS[b['stat']]} for {plural(b['turns'], 'turn')}")
 
 addBlock("debuffStat", "Debuff", "#b47cff",
-         {"stat": choiceSetting(BUFF_STATS), "amount": numberSetting(1, 30), "turns": numberSetting(1, 5)},
+         {"stat": choiceSetting(BUFF_STATS, STAT_LABELS), "amount": numberSetting(1, 30), "turns": numberSetting(1, 5)},
          lambda b: b["amount"] * b["turns"] / 3,
          lambda b: f"enemy -{b['amount']} {STAT_LABELS[b['stat']]} for {plural(b['turns'], 'turn')}")
 
@@ -163,42 +173,62 @@ def convertOldMove(oldMove):
     return makeMove(oldMove["name"], [block])
 
 
-# ---------- random moves (for training) ----------
+# ---------- making your own moves ----------
 
-# A block of this effect that uses as much of the points as it can without going over.
-# It starts at the lowest settings and raises random numbers one step at a time
-def randomBlock(effect, points):
-    settings = BLOCKS[effect]["settings"]
-    values = {name: random.choice(setting["choices"]) for name, setting in settings.items() if "choices" in setting}
-    block = makeBlock(effect, **values)
-    numbers = [name for name, setting in settings.items() if "choices" not in setting]
-    while True:
-        random.shuffle(numbers)
-        raised = False
-        for name in numbers:
-            if block[name] >= settings[name]["max"]:
-                continue
-            block[name] += 1
-            if blockPoints(block) <= points:
-                raised = True
-                break
-            block[name] -= 1
-        if not raised:
-            return block
+# Why a move can't be saved with this budget, or None if it's fine
+def moveProblem(move, budget):
+    name = move["name"].strip()
+    if not name:
+        return "Give the move a name"
+    if len(name) > MAX_MOVE_NAME_LENGTH:
+        return f"Move names can be at most {MAX_MOVE_NAME_LENGTH} letters long"
+    if not move["blocks"]:
+        return "Add at least one block"
+    if len(move["blocks"]) > MAX_BLOCKS:
+        return f"A move can have at most {MAX_BLOCKS} blocks"
+    for block in move["blocks"]:
+        if block["effect"] not in BLOCKS:
+            return f"Unknown block '{block['effect']}'"
+    if movePoints(move) > budget:
+        return f"Over budget by {movePoints(move) - budget} pts"
+    return None
 
-# A move with one block, or sometimes two, that uses about this many points
-def randomMove(name, points):
-    def affordable(budget):
-        return [effect for effect in BLOCKS if blockPoints(makeBlock(effect)) <= budget]
 
-    if points >= 4 and random.random() < 0.3:
-        firstBudget = random.randint(1, points - 1)
-        budgets = [firstBudget, points - firstBudget]
+# ---------- random names ----------
+
+NAME_PREFIXES = [
+    "Shadow", "Fire", "Thunder", "Ice", "Mystic", "Solar", "Lunar", "Aqua", "Terra", "Wind",
+    "Dark", "Light", "Storm", "Iron", "Steel", "Golden", "Crystal", "Arcane", "Divine", "Phantom",
+    "Inferno", "Frost", "Electro", "Gravity", "Spectral", "Void", "Nebula", "Galactic", "Titan", "Venom",
+    "Blazing", "Frozen", "Electric", "Mystical", "Celestial", "Enchanted", "Fiery", "Silent", "Ethereal", "Obsidian",
+    "Radiant", "Corrupted", "Sacred", "Vengeful", "Ancient", "Eternal", "Shattered", "Omnipotent", "Astral", "Dread"
+]
+
+NAME_ELEMENTS = [
+    "Dragon", "Phoenix", "Tiger", "Wolf", "Eagle", "Serpent", "Griffin", "Leviathan", "Basilisk", "Unicorn",
+    "Flame", "Crystal", "Shadow", "Star", "Moon", "Sun", "Stone", "Storm", "Thunder", "Blizzard",
+    "Inferno", "Glacier", "Tempest", "Hurricane", "Tornado", "Meteor", "Nebula", "Quasar", "Vortex", "Galaxy",
+    "Mystic", "Arcane", "Celestial", "Ether", "Chaos", "Aura", "Spirit", "Void", "Illusion", "Mirage",
+    "Specter", "Frost", "Volt", "Inferno", "Nebula", "Cosmos", "Phantom", "Aether", "Rift", "Oblivion",
+    "Berserker", "Oracle", "Warrior", "Mage", "Sentinel", "Guardian", "Champion", "Knight", "Assassin", "Vanguard"
+]
+
+NAME_SUFFIXES = [
+    "Blast", "Strike", "Wave", "Fury", "Roar", "Blade", "Storm", "Flare", "Punch", "Rage",
+    "Slash", "Burst", "Beam", "Surge", "Claw", "Crash", "Dash", "Howl", "Shock", "Quake",
+    "Vortex", "Torrent", "Bolt", "Gale", "Blaze", "Nova", "Slam", "Sting", "Wrath", "Pulse",
+    "Inferno", "Eruption", "Cascade", "Maelstrom", "Explosion", "Onslaught", "Cataclysm", "Tempest", "Tornado", "Hurricane",
+    "Blitz", "Frenzy", "Crush", "Rampage", "Strike", "Charge", "Assault", "Volley", "Sweep", "Crush"
+]
+
+# A name like "Frost Tiger", "Iron Slam", "Dragon Fury" or "Solar Phoenix Blast"
+def randomMoveName():
+    nameFormat = random.randrange(1, 5)
+    if nameFormat == 1:
+        return random.choice(NAME_PREFIXES) + " " + random.choice(NAME_ELEMENTS)
+    elif nameFormat == 2:
+        return random.choice(NAME_PREFIXES) + " " + random.choice(NAME_SUFFIXES)
+    elif nameFormat == 3:
+        return random.choice(NAME_ELEMENTS) + " " + random.choice(NAME_SUFFIXES)
     else:
-        budgets = [points]
-    blocks = []
-    for budget in budgets:
-        # tiny budgets can always afford a damage block
-        effect = random.choice(affordable(budget) or ["damage"])
-        blocks.append(randomBlock(effect, budget))
-    return makeMove(name, blocks)
+        return random.choice(NAME_PREFIXES) + " " + random.choice(NAME_ELEMENTS) + " " + random.choice(NAME_SUFFIXES)
