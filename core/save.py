@@ -2,13 +2,14 @@ import json
 import os
 
 from core.character import Character, UNASSIGNED
-from core.moves import convertOldMove
+from core.leveling import startingLevel
+from core.moves import convertOldMove, movePoints
 
 # The save sits next to FightingGame.py
 SAVE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "save_data.json")
 
 # The version of the save format this game writes. Saves from before versions were added count as 1
-SAVE_VERSION = 3
+SAVE_VERSION = 4
 
 
 # Raised when the save can't be read. By then the broken file has been renamed to brokenFile
@@ -35,10 +36,21 @@ def upgradeToVersion3(data):
     for characterData in data["characters"]:
         characterData["specialMoves"] = [convertOldMove(move) for move in characterData.get("specialMoves", [])]
 
+# Version 4 added levels. Fighters start at a level that fits how strong they already are,
+# with no stat points to spend since their stats already show their training. Moves they
+# already have are kept, even if they're over their level's move slots or budget
+def upgradeToVersion4(data):
+    for characterData in data["characters"]:
+        power = sum(characterData.get(stat, 1) for stat in ("health", "strength", "speed", "mana", "battleIQ", "defense"))
+        power += sum(movePoints(move) for move in characterData.get("specialMoves", []))
+        characterData["level"], characterData["xp"] = startingLevel(power)
+        characterData["statPoints"] = 0
+
 # version a save is at -> the step that upgrades it to the next version
 UPGRADES = {
     1: upgradeToVersion2,
     2: upgradeToVersion3,
+    3: upgradeToVersion4,
 }
 
 # Runs the upgrade steps one at a time until the save data is at SAVE_VERSION

@@ -4,7 +4,8 @@ import random
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from core.character import Character, ATTRIBUTE_CHOICES, cleanAttribute, UNASSIGNED
+from core.character import Character, ATTRIBUTE_CHOICES, STAT_NAMES, cleanAttribute, UNASSIGNED
+from core.leveling import describeRewards, nextSlotLevel, xpToNextLevel
 from core.moves import BLOCKS, describeMove, moveCost, movePoints
 from core.players import ownerChoices
 from core.save import saveGame, loadGame, SaveFileError
@@ -117,6 +118,9 @@ def drawRoster():
         rosterCanvas.create_text(86, top + 40, text=details, anchor="w", fill=theme.MUTED, font=theme.SMALL_FONT)
         ownerColor = theme.MUTED if character.owner == UNASSIGNED else theme.BLUE
         rosterCanvas.create_text(86, top + 58, text=f"👤 {character.owner}", anchor="w", fill=ownerColor, font=theme.SMALL_FONT)
+        levelText = f"Lv {character.level}" + ("  +" if character.statPoints else "")
+        rosterCanvas.create_text(width - 12, top + 58, text=levelText, anchor="e", fill=theme.GOLD, font=theme.BOLD_FONT)
+        drawXPBar(rosterCanvas, 86, top + 68, width - 12, 3, character, background)
         rosterCanvas.create_line(12, top + ROW_HEIGHT - 1, width - 12, top + ROW_HEIGHT - 1, fill=theme.BORDER)
     rosterCanvas.config(scrollregion=(0, 0, width, max(len(names) * ROW_HEIGHT, 1)))
 
@@ -219,6 +223,27 @@ def animatePortrait():
     drawPortrait()
     portraitAnimation = root.after(90, animatePortrait)
 
+# A bar showing how far the fighter is towards their next level
+def drawXPBar(canvas, left, top, right, height, character, background=theme.PANEL_LIGHT):
+    canvas.create_rectangle(left, top, right, top + height, fill=darker(background, 0.3), outline="")
+    fillRight = left + (right - left) * character.xp / xpToNextLevel(character.level)
+    if fillRight > left:
+        canvas.create_rectangle(left, top, fillRight, top + height, fill=theme.GOLD, outline="")
+
+def drawLevel():
+    levelCanvas.delete("all")
+    character = selectedCharacter()
+    if character is None:
+        return
+    width = int(levelCanvas.cget("width"))
+    levelCanvas.create_text(0, 9, text=f"Level {character.level}", anchor="w", fill=theme.GOLD, font=theme.BOLD_FONT)
+    if character.statPoints:
+        points = f"{character.statPoints} stat point{'s' if character.statPoints != 1 else ''} to spend"
+        levelCanvas.create_text(68, 9, text=f"·  {points}", anchor="w", fill=theme.GREEN, font=theme.SMALL_FONT)
+    levelCanvas.create_text(width, 9, text=f"{character.xp} / {xpToNextLevel(character.level)} XP", anchor="e",
+                            fill=theme.MUTED, font=theme.SMALL_FONT)
+    drawXPBar(levelCanvas, 0, 20, width, 6, character)
+
 def drawStatBars():
     statsCanvas.delete("all")
     character = selectedCharacter()
@@ -233,12 +258,30 @@ def drawStatBars():
         y = 14 + index * 26
         value = getattr(character, stat)
         barLeft = 84
-        barRight = width - 40
+        barRight = width - 62
         statsCanvas.create_text(0, y, text=label, anchor="w", fill=theme.MUTED, font=theme.SMALL_FONT)
         statsCanvas.create_rectangle(barLeft, y - 5, barRight, y + 5, fill=theme.PANEL_LIGHT, outline="")
         fillRight = barLeft + (barRight - barLeft) * value / biggest
         statsCanvas.create_rectangle(barLeft, y - 5, fillRight, y + 5, fill=theme.STAT_COLORS[stat], outline="")
-        statsCanvas.create_text(width, y, text=str(value), anchor="e", fill=theme.TEXT, font=theme.BOLD_FONT)
+        statsCanvas.create_text(width - 26, y, text=str(value), anchor="e", fill=theme.TEXT, font=theme.BOLD_FONT)
+        # a + button for spending stat points from level ups
+        if character.statPoints:
+            plusTag = f"plus_{stat}"
+            statsCanvas.create_rectangle(width - 20, y - 10, width, y + 10, fill=theme.GREEN, outline="", tags=plusTag)
+            statsCanvas.create_text(width - 10, y, text="+", fill=theme.BG, font=theme.BOLD_FONT, tags=plusTag)
+            statsCanvas.tag_bind(plusTag, "<Button-1>", lambda event, stat=stat: onSpendStatPoint(stat))
+            statsCanvas.tag_bind(plusTag, "<Enter>", lambda event: statsCanvas.config(cursor="hand2"))
+            statsCanvas.tag_bind(plusTag, "<Leave>", lambda event: statsCanvas.config(cursor=""))
+
+def onSpendStatPoint(stat):
+    character = selectedCharacter()
+    if character is None or not character.statPoints:
+        return
+    character.spendStatPoints(stat)
+    statsCanvas.config(cursor="")
+    refreshAll()
+    left = f"{character.statPoints} point{'s' if character.statPoints != 1 else ''} left" if character.statPoints else "all points spent"
+    setStatus(f"{character.name} put a stat point into {STAT_NAMES[stat]} ({left}).", theme.GREEN)
 
 def updateCard():
     character = selectedCharacter()
@@ -248,6 +291,7 @@ def updateCard():
         subtitleLabel.config(text="Create a fighter to get started")
         ownerChoice.set("")
         ownerChoice.state(["disabled"])
+        movesInfoLabel.config(text="")
         theme.setText(movesText, [])
         for button in cardButtons:
             button.state(["disabled"])
@@ -256,18 +300,26 @@ def updateCard():
         subtitleLabel.config(text=f"Power Level {character.powerLevel()}  ·  Rank #{rankOf(character.name)} of {len(characters)}")
         ownerChoice.set(character.owner)
         ownerChoice.state(["!disabled", "readonly"])
+        movesInfo = f"{len(character.specialMoves)}/{character.moveSlots()} slots  ·  {character.moveBudget()} pt budget"
+        slotLevel = nextSlotLevel(character.level)
+        if slotLevel is not None:
+            movesInfo += f"  ·  next slot at Lv {slotLevel}"
+        movesInfoLabel.config(text=movesInfo)
         if character.specialMoves:
             lines = []
             for move in character.specialMoves:
                 lines.append((f"★ {move['name']}", "name"))
                 firstBlock = move['blocks'][0]['effect'] if move['blocks'] else "muted"
-                lines.append((f"   {movePoints(move)} pts · {moveCost(move)} MP · {describeMove(move)}\n", firstBlock))
+                # moves from before levels can be over the budget. They still work
+                overBudget = "  (over budget)" if movePoints(move) > character.moveBudget() else ""
+                lines.append((f"   {movePoints(move)} pts{overBudget} · {moveCost(move)} MP · {describeMove(move)}\n", firstBlock))
             theme.setText(movesText, lines)
         else:
             theme.setText(movesText, [("No special moves yet. Keep training to unlock them!", "muted")])
         for button in cardButtons:
             button.state(["!disabled"])
     drawPortrait()
+    drawLevel()
     drawStatBars()
 
 def onCustomizeClick():
@@ -293,9 +345,12 @@ def onTrainClick(times):
         return
     attribute = cleanAttribute(trainAttribute.get())
     movesBefore = len(character.specialMoves)
+    levelBefore = character.level
     message = character.trainMany(attribute, times)
     refreshAll()
-    if len(character.specialMoves) > movesBefore:
+    if character.level > levelBefore:
+        setStatus("⬆ " + message, theme.GOLD)
+    elif len(character.specialMoves) > movesBefore:
         setStatus("★ " + message, theme.GOLD)
     else:
         setStatus(message)
@@ -367,14 +422,15 @@ def onFightButtonClick():
         return
     FightWindow(root, characters[name1], characters[name2], onFightFinished)
 
-def onFightFinished(historyEvent):
+def onFightFinished(historyEvent, rewards):
     history.append(historyEvent)
     # the fight window stays open if you go back to the menu, so the Characters screen might be gone
     if not statusLabel.winfo_exists():
         save()
         return
     refreshAll()
-    setStatus(historyEvent, theme.GOLD)
+    leveledUp = any(reward["levelsGained"] for reward in rewards)
+    setStatus(("⬆ " if leveledUp else "") + f"{historyEvent}. {describeRewards(rewards)}", theme.GOLD)
 
 def onTrainEveryoneClick():
     if not characters:
@@ -390,15 +446,25 @@ def onTrainEveryoneClick():
         return
     attribute = cleanAttribute(trainEveryoneAttribute.get())
     learned = []
+    leveled = []
     for character in characters.values():
         movesBefore = len(character.specialMoves)
+        levelBefore = character.level
         character.trainMany(attribute, times)
         for move in character.specialMoves[movesBefore:]:
             learned.append(f"{character.name} ({move['name']})")
+        if character.level > levelBefore:
+            leveled.append(f"{character.name} (Lv {character.level})")
     refreshAll()
     message = f"Everyone trained {times} time{'s' if times > 1 else ''} in {trainEveryoneAttribute.get()}."
+    if leveled:
+        message += " Level up! " + ", ".join(leveled) + "."
     if learned:
-        setStatus(f"★ {message} New special moves: " + ", ".join(learned), theme.GOLD)
+        message += " New special moves: " + ", ".join(learned)
+    if leveled:
+        setStatus("⬆ " + message, theme.GOLD)
+    elif learned:
+        setStatus("★ " + message, theme.GOLD)
     else:
         setStatus(message)
 
@@ -460,7 +526,7 @@ def showMode(ScreenClass):
 def buildCharactersScreen(parent):
     # the callbacks above use these widgets, so they have to be globals
     global countsLabel, rosterFilter, rosterCanvas, createCharacterEntry, newOwnerChoice, portraitCanvas, nameLabel, \
-        subtitleLabel, ownerChoice, statsCanvas, movesText, customizeButton, deleteButton, trainAttribute, trainButton, trainTenButton, matchupCanvas, \
+        subtitleLabel, ownerChoice, levelCanvas, statsCanvas, movesInfoLabel, movesText, customizeButton, deleteButton, trainAttribute, trainButton, trainTenButton, matchupCanvas, \
         fighter1Choice, fighter2Choice, trainEveryoneTimes, trainEveryoneAttribute, historyText, statusLabel, selectedName
 
     screen = tk.Frame(parent, bg=theme.BG)
@@ -528,10 +594,14 @@ def buildCharactersScreen(parent):
     ownerChoice = ttk.Combobox(ownerRow, state="readonly", width=14)
     ownerChoice.pack(side="left")
     ownerChoice.bind("<<ComboboxSelected>>", onOwnerSelected)
+    levelCanvas = tk.Canvas(infoFrame, width=270, height=28, bg=theme.PANEL, highlightthickness=0)
+    levelCanvas.pack(anchor="w", pady=(0, 6))
     statsCanvas = tk.Canvas(infoFrame, width=270, height=160, bg=theme.PANEL, highlightthickness=0)
     statsCanvas.pack(anchor="w")
 
     theme.label(cardBody, "SPECIAL MOVES", fg=theme.MUTED, font=theme.HEADING_FONT).grid(row=1, column=0, columnspan=2, sticky="w", pady=(14, 6))
+    movesInfoLabel = theme.label(cardBody, fg=theme.MUTED, font=theme.SMALL_FONT)
+    movesInfoLabel.grid(row=1, column=0, columnspan=2, sticky="e", pady=(14, 6))
     movesText = theme.textBox(cardBody, height=5, width=40)
     movesText.grid(row=2, column=0, columnspan=2, sticky="ew")
     movesText.tag_config("name", foreground=theme.TEXT, font=theme.BOLD_FONT)

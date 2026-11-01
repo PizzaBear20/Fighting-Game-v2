@@ -1,5 +1,6 @@
 import random
 
+from core.leveling import STAT_POINTS_PER_LEVEL, TRAINING_XP, moveBudget, moveSlots, xpToNextLevel
 from core.moves import describeMove, movePoints, randomMove
 
 # ---------- how a character looks ----------
@@ -137,6 +138,9 @@ def applyPreset(look, preset):
     return newLook
 
 
+# stat -> how it's written in messages
+STAT_NAMES = {"health": "health", "strength": "strength", "speed": "speed", "mana": "mana", "battleIQ": "battle IQ", "defense": "defense"}
+
 # Owner of fighters that don't belong to a player yet
 UNASSIGNED = "Unassigned"
 
@@ -147,6 +151,9 @@ class Character:
         self.owner = owner
         self.specialMoves = []
         self.look = randomLook()
+        self.level = 1
+        self.xp = 0           # XP towards the next level
+        self.statPoints = 0   # from level ups, waiting to be spent
 
     def stats(self):
         self.points = random.randrange(1, 21)
@@ -181,6 +188,7 @@ class Character:
         
         return (
             f"Name: {self.name}\n"
+            f"Level: {self.level} ({self.xp}/{xpToNextLevel(self.level)} XP)\n"
             f"Health: {self.health}\n"
             f"Strength: {self.strength}\n"
             f"Speed: {self.speed}\n"
@@ -284,7 +292,8 @@ class Character:
                 self.battleIQ += increment
             elif attribute == "defense":
                 self.defense += increment
-        
+
+        self.gainXP(TRAINING_XP)
         return message
 
     def powerLevel(self):
@@ -293,19 +302,51 @@ class Character:
             powerLevel += movePoints(move)
         return powerLevel
 
+    # ---------- levels ----------
+
+    # Adds XP and levels up as many times as it covers. Returns how many levels were gained
+    def gainXP(self, amount):
+        self.xp += amount
+        levelsGained = 0
+        while self.xp >= xpToNextLevel(self.level):
+            self.xp -= xpToNextLevel(self.level)
+            self.level += 1
+            self.statPoints += STAT_POINTS_PER_LEVEL
+            levelsGained += 1
+        return levelsGained
+
+    # Puts unspent stat points into a stat like "strength" or "battleIQ"
+    def spendStatPoints(self, stat, amount=1):
+        if stat not in STAT_NAMES:
+            raise ValueError(f"'{stat}' isn't a stat")
+        if amount < 1 or amount > self.statPoints:
+            raise ValueError(f"{self.name} has {self.statPoints} stat points to spend")
+        setattr(self, stat, getattr(self, stat) + amount)
+        self.statPoints -= amount
+
+    # The most points one of this fighter's moves can use
+    def moveBudget(self):
+        return moveBudget(self.level)
+
+    def moveSlots(self):
+        return moveSlots(self.level)
+
     # Trains several times in a row and sums up what changed
     def trainMany(self, attribute, times):
-        statNames = {"health": "health", "strength": "strength", "speed": "speed", "mana": "mana", "battleIQ": "battle IQ", "defense": "defense"}
-        before = {stat: getattr(self, stat) for stat in statNames}
+        before = {stat: getattr(self, stat) for stat in STAT_NAMES}
         movesBefore = len(self.specialMoves)
+        levelBefore = self.level
         lastMessage = ""
         for count in range(times):
             lastMessage = self.train(attribute)
+        levelUp = ""
+        if self.level > levelBefore:
+            levelUp = f" Level up! {self.name} reached level {self.level}."
         if times == 1:
-            return lastMessage
+            return f"{lastMessage} (+{TRAINING_XP} XP).{levelUp}"
 
         gains = []
-        for stat, label in statNames.items():
+        for stat, label in STAT_NAMES.items():
             gain = getattr(self, stat) - before[stat]
             if gain > 0:
                 gains.append(f"+{gain} {label}")
@@ -314,9 +355,12 @@ class Character:
         else:
             message = f"{self.name} trained {times} times but did not improve"
         newMoves = [move['name'] for move in self.specialMoves[movesBefore:]]
+        message += f" (+{TRAINING_XP * times} XP)"
         if newMoves:
             message += ". Learned " + ", ".join(newMoves) + "!"
-        return message
+        else:
+            message += "."
+        return message + levelUp
 
     # Saving and loading
     def toDict(self):
@@ -331,6 +375,9 @@ class Character:
             "defense": self.defense,
             "specialMoves": self.specialMoves,
             "look": self.look,
+            "level": self.level,
+            "xp": self.xp,
+            "statPoints": self.statPoints,
         }
 
     @staticmethod
@@ -343,6 +390,9 @@ class Character:
         character.battleIQ = data["battleIQ"]
         character.defense = data.get("defense", 1)  # older saves didn't have defense
         character.specialMoves = data.get("specialMoves", [])
+        character.level = data.get("level", 1)
+        character.xp = data.get("xp", 0)
+        character.statPoints = data.get("statPoints", 0)
         savedLook = data.get("look")
         if savedLook:
             # parts that were added after this fighter was saved start out plain

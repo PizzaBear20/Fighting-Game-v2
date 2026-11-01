@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from core.fight import simulateFight, statusLabel, describeStatus
+from core.leveling import awardFightXP, describeRewards
 from core.moves import BLOCKS, STAT_LABELS, describeMove, moveCost, moveColor, blockColor
 from ui import theme
 from ui.drawing import drawArena, drawFighter as drawLook, readable
@@ -23,8 +24,10 @@ class FightWindow:
     BURN_COLOR = BLOCKS["burn"]["color"]
     FREEZE_COLOR = BLOCKS["freeze"]["color"]
 
-    # onFinish(historyEvent) is called once the fight has a result
+    # onFinish(historyEvent, rewards) is called once the fight has a result and both fighters
+    # got their XP. rewards is the list from awardFightXP
     def __init__(self, parent, character1, character2, onFinish):
+        self.characters = [character1, character2]
         self.result = simulateFight(character1, character2)
         self.fighters = self.result['fighters']
         self.events = self.result['events']
@@ -624,7 +627,13 @@ class FightWindow:
             else:
                 historyEvent += " on points"
         self.log(historyEvent)
-        self.onFinish(historyEvent)
+        rewards = awardFightXP(self.characters[0], self.characters[1], winner)
+        self.log(describeRewards(rewards))
+        for i, reward in enumerate(rewards):
+            if reward['levelsGained'] and self.window.winfo_exists():
+                self.canvas.create_text(self.homeX[i], self.GROUND - 190, text="LEVEL UP!", fill=theme.GOLD,
+                                        font=("Helvetica", 18, "bold"), tags="temp")
+        self.onFinish(historyEvent, rewards)
 
     def skip(self):
         if self.recorded:
