@@ -1,0 +1,18 @@
+{
+  "name": "Green Meadow",
+  "description": "Rolling fields around a quiet town, with a dojo in the hills, another by the river and mountains to the north-west.",
+  "start": [6, 3],
+  "legend": ". grass   f forest   ^ mountain   ~ water   T town   D dojo",
+  "rows": [
+    "^^^^ff........~~",
+    "^^^fff...f....~~",
+    "^^ff.....ff..~~.",
+    "^f....T.......~.",
+    "ff.........D..~.",
+    ".....~~~......~.",
+    "....~~~~~.....T.",
+    "..f..~~~.....~~.",
+    ".fff.......~~~..",
+    "ffff..D...~~~..."
+  ]
+}

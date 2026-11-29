@@ -1,6 +1,7 @@
 import json
 import os
 
+from core.adventure import Adventure
 from core.character import Character, UNASSIGNED
 from core.leveling import startingLevel
 from core.moves import convertOldMove, movePoints
@@ -9,7 +10,7 @@ from core.moves import convertOldMove, movePoints
 SAVE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "save_data.json")
 
 # The version of the save format this game writes. Saves from before versions were added count as 1
-SAVE_VERSION = 4
+SAVE_VERSION = 5
 
 
 # Raised when the save can't be read. By then the broken file has been renamed to brokenFile
@@ -46,11 +47,16 @@ def upgradeToVersion4(data):
         characterData["level"], characterData["xp"] = startingLevel(power)
         characterData["statPoints"] = 0
 
+# Version 5 added Adventure mode. Older saves have no adventure going on
+def upgradeToVersion5(data):
+    data["adventure"] = None
+
 # version a save is at -> the step that upgrades it to the next version
 UPGRADES = {
     1: upgradeToVersion2,
     2: upgradeToVersion3,
     3: upgradeToVersion4,
+    4: upgradeToVersion5,
 }
 
 # Runs the upgrade steps one at a time until the save data is at SAVE_VERSION
@@ -71,12 +77,14 @@ def upgradeSave(data):
 
 # ---------- saving and loading ----------
 
-def saveGame(characters, players, history, saveFile=SAVE_FILE):
+# adventure is the Adventure being played, or None
+def saveGame(characters, players, history, adventure=None, saveFile=SAVE_FILE):
     data = {
         "version": SAVE_VERSION,
         "players": players,
         "characters": [character.toDict() for character in characters.values()],
         "history": history,
+        "adventure": adventure.toDict() if adventure else None,
     }
     # write to a temporary file first so a crash can't leave a half-written save
     tempFile = saveFile + ".tmp"
@@ -84,10 +92,11 @@ def saveGame(characters, players, history, saveFile=SAVE_FILE):
         json.dump(data, file, indent=2)
     os.replace(tempFile, saveFile)
 
-# Returns (characters, players, history). No save yet means an empty game
+# Returns (characters, players, history, adventure). No save yet means an empty game.
+# adventure is None if there isn't one going on
 def loadGame(saveFile=SAVE_FILE):
     if not os.path.exists(saveFile):
-        return {}, [], []
+        return {}, [], [], None
     try:
         with open(saveFile) as file:
             data = upgradeSave(json.load(file))
@@ -101,9 +110,23 @@ def loadGame(saveFile=SAVE_FILE):
             if character.owner != UNASSIGNED and character.owner not in players:
                 players.append(character.owner)
         history = list(data.get("history", []))
+        adventure = loadAdventure(data.get("adventure"), characters, players)
     except (ValueError, KeyError, TypeError) as error:
         # move the broken save out of the way so the next save doesn't overwrite it
         brokenFile = saveFile.replace(".json", "_broken.json")
         os.replace(saveFile, brokenFile)
         raise SaveFileError(error, brokenFile)
-    return characters, players, history
+    return characters, players, history, adventure
+
+# The saved adventure, or None. If its area file is gone or broken, only the adventure is
+# dropped, not the whole save. Fighters deleted since it was saved are left out
+def loadAdventure(adventureData, characters, players):
+    if not adventureData:
+        return None
+    try:
+        adventure = Adventure.fromDict(adventureData)
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not adventure.sync(characters, players):
+        return None
+    return adventure

@@ -11,6 +11,7 @@ The dicts and objects passed around the game. If you change one of these, update
 | `players` | `list[str]` | Player names in the order they were added. |
 | `history` | `list[str]` | Fight result sentences, oldest first. |
 | `selectedName` | `str \| None` | Fighter shown on the fighter card. |
+| `adventure` | `Adventure \| None` | The Adventure being played (see below), saved with the game. |
 
 ## `Character` (`core/character.py`)
 
@@ -128,16 +129,70 @@ Action (from `Battle.availableActions(side)`, passed back to `takeTurn`):
 
 List of two `{name, xp, levelsGained, level}` dicts, one per fighter.
 
-## Save file (`save_data.json`, version 4)
+## Area file (`data/areas/<id>.json`)
 
 ```json
 {
-  "version": 4,
-  "players": ["Alice", "Bob"],
-  "characters": [ <Character.toDict()>, ... ],
-  "history": ["Zed has won the fight against Bob by knockout", ...]
+  "name": "Green Meadow",
+  "description": "Shown on the Adventure setup screen.",
+  "start": [6, 3],
+  "legend": "just a note for people editing the file; the game ignores it",
+  "rows": ["^^^^ff........~~", "..."]
 }
 ```
+
+The file name (without `.json`) is the area's id, which is what the save stores. `rows` are all the
+same length; each letter is a tile from `TILES` in `core/adventure.py`. `start` is `[x, y]` (column,
+row, from the top-left) and must be a tile you can stand on.
+
+| Letter | Tile | Move cost | Notes |
+|---|---|---|---|
+| `.` | grass | 1 | |
+| `f` | forest | 2 | |
+| `^` | mountain | 3 | |
+| `~` | water | blocked | |
+| `T` | town | 1 | resting heals fully |
+| `D` | dojo | 1 | training gives `DOJO_TRAINING_SESSIONS` sessions + `DOJO_BONUS_XP` |
+
+`loadArea` returns `{id, name, description, width, height, tiles, start}` with `tiles[y][x]` a tile
+type and `start` an `(x, y)` tuple.
+
+## Adventure (`core/adventure.py`)
+
+`Adventure` attributes: `area` (the loaded area dict), `members` (list, below), `turnOrder` (player
+names in turn order), `turnIndex` (whose turn), `day` (starts at 1), `log` (list of strings, newest last).
+
+Member (one fighter on the adventure):
+
+| Key | Meaning |
+|---|---|
+| `name` | the `Character`'s name |
+| `player` | the player whose team they're on (follows the fighter's owner) |
+| `x`, `y` | the tile they stand on |
+| `hp` | adventure HP, kept between turns (max is `health * HP_PER_HEALTH`, same as in a battle) |
+| `ap` | action points left this turn (0 when it isn't their player's turn) |
+
+Action (from `availableActions(name, characters)`): `{kind, name, cost, problem}` — `problem` is
+`None` if it can be done now, otherwise text to show.
+
+Event (from `move` and `doAction`): `{kind, name, text, cost, ...}`. `kind` is `move`, `rest` or
+`train`; `rest` adds `heal`, `train` adds `levelsGained`. `text` is also added to the log.
+
+## Save file (`save_data.json`, version 5)
+
+```json
+{
+  "version": 5,
+  "players": ["Alice", "Bob"],
+  "characters": [ <Character.toDict()>, ... ],
+  "history": ["Zed has won the fight against Bob by knockout", ...],
+  "adventure": null
+}
+```
+
+`adventure` is `null` or `Adventure.toDict()`:
+`{area: <area id>, members: [member, ...], turnOrder, turnIndex, day, log}` (last `LOG_LENGTH` lines).
+Characters are only saved once, in `characters`; the adventure refers to them by name.
 
 Version history (each has an upgrade step in `core/save.py`):
 
@@ -147,3 +202,4 @@ Version history (each has an upgrade step in `core/save.py`):
 | 2 | Added `players` and each fighter's `owner`. |
 | 3 | Moves became `{name, blocks}` (`convertOldMove`). |
 | 4 | Added `level`, `xp`, `statPoints` (`startingLevel` from power). |
+| 5 | Added `adventure` (`null` for older saves). |

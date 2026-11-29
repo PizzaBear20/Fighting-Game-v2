@@ -34,6 +34,9 @@ history = []
 # Name of the character shown on the fighter card
 selectedName = None
 
+# The Adventure being played (core/adventure.py), or None
+adventure = None
+
 # The frame filling the window right now (the menu, the Characters screen or a game mode)
 currentScreen = None
 
@@ -41,11 +44,16 @@ currentScreen = None
 # ---------- saving and loading ----------
 
 def save():
-    saveGame(characters, players, history)
+    global adventure
+    # fighters deleted or given away on the Characters screen leave the adventure
+    if adventure is not None and not adventure.sync(characters, players):
+        adventure = None
+    saveGame(characters, players, history, adventure)
 
 def load():
+    global adventure
     try:
-        loadedCharacters, loadedPlayers, loadedHistory = loadGame()
+        loadedCharacters, loadedPlayers, loadedHistory, adventure = loadGame()
     except SaveFileError as error:
         messagebox.showwarning("Save file problem", f"Your save file couldn't be read ({error}).\n\n"
                                f"It was renamed to {os.path.basename(error.brokenFile)} and a new game was started.")
@@ -540,7 +548,7 @@ def showMenu():
     subtitle = f"{len(characters)} fighter{'s' if len(characters) != 1 else ''}  ·  " \
                f"{len(players)} player{'s' if len(players) != 1 else ''}"
     buttons = [
-        ("🗺  Adventure", "Menu.Accent.TButton", lambda: showMode(AdventureScreen)),
+        ("🗺  Adventure", "Menu.Accent.TButton", showAdventure),
         ("⚔  PvP", "Menu.Fight.TButton", lambda: showMode(PvPScreen)),
         ("📜  Campaign", "Menu.Gold.TButton", lambda: showMode(CampaignScreen)),
         ("👥  Characters", "Menu.TButton", lambda: showScreen(buildCharactersScreen)),
@@ -551,6 +559,16 @@ def showMenu():
 # Opens a game mode. ScreenClass(parent, onBack) builds it and keeps its widgets in .frame
 def showMode(ScreenClass):
     showScreen(lambda parent: ScreenClass(parent, showMenu).frame)
+
+# Adventure needs the roster and saves whenever something happens on the map
+def showAdventure():
+    showScreen(lambda parent: AdventureScreen(parent, showMenu, characters, players, adventure, onAdventureChange).frame)
+
+# The Adventure screen calls this after every action, with the adventure (None once it's over)
+def onAdventureChange(newAdventure):
+    global adventure
+    adventure = newAdventure
+    save()
 
 
 # ---------- GUI ----------
