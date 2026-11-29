@@ -562,13 +562,20 @@ def showMode(ScreenClass):
 
 # Adventure needs the roster and saves whenever something happens on the map
 def showAdventure():
-    showScreen(lambda parent: AdventureScreen(parent, showMenu, characters, players, adventure, onAdventureChange).frame)
+    showScreen(lambda parent: AdventureScreen(parent, showMenu, characters, players, adventure, onAdventureChange,
+                                              onAdventureFight).frame)
 
 # The Adventure screen calls this after every action, with the adventure (None once it's over)
 def onAdventureChange(newAdventure):
     global adventure
     adventure = newAdventure
     save()
+
+
+# A duel on the Adventure map goes into the fight history like any other fight. The Adventure
+# screen saves (onAdventureChange) straight after
+def onAdventureFight(historyEvent):
+    history.append(historyEvent)
 
 
 # ---------- GUI ----------

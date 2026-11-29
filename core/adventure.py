@@ -44,6 +44,14 @@ FIELD_TRAINING_SESSIONS = 1
 DOJO_TRAINING_SESSIONS = 3
 DOJO_BONUS_XP = 10
 
+# Challenging another player's fighter to a duel costs this many action points. You have to be
+# on their tile or next to it (this many tiles away at most)
+CHALLENGE_COST = 2
+CHALLENGE_RANGE = 1
+
+# Refusing a challenge loses this much XP (never a level) and pushes the fighter back a tile
+REFUSE_XP = 5
+
 # How many log lines are kept in the save
 LOG_LENGTH = 100
 
@@ -154,6 +162,9 @@ class Adventure:
         self.day = 1
         self.log = []
         self.enemies = None   # the wild enemies, loaded the first time someone might meet one
+        # {challenger, target} while a challenge waits for an answer. Never saved: the answer
+        # is asked for straight away
+        self.challenged = None
 
     # Starts a new adventure. teams is {player: [fighter names]}, in turn order.
     # Raises ValueError if the teams can't play
@@ -402,6 +413,124 @@ class Adventure:
             text = f"{name} got away from the {enemy.name}."
         return self.event("battle", name, text, outcome=outcome, xp=xp, levelsGained=levelsGained)
 
+    # ---------- duels between players ----------
+
+    # Other players' fighters close enough for this fighter to challenge (their names)
+    def challengeTargets(self, name):
+        member = self.member(name)
+        if member is None:
+            return []
+        return [other["name"] for other in self.members
+                if other["player"] != member["player"] and distance(member, other) <= CHALLENGE_RANGE]
+
+    # Why this fighter can't challenge the target right now, or None if they can
+    def challengeProblem(self, name, target):
+        problem = self.turnProblem(name)
+        if problem:
+            return problem
+        member, other = self.member(name), self.member(target)
+        if other is None:
+            return f"{target} isn't on this adventure"
+        if other["player"] == member["player"]:
+            return f"{target} is on your own team"
+        if distance(member, other) > CHALLENGE_RANGE:
+            return f"{target} is too far away. Walk onto their tile or next to it first"
+        if CHALLENGE_COST > member["ap"]:
+            return f"A challenge costs {CHALLENGE_COST} action points and {name} has {member['ap']}"
+        return None
+
+    # Challenges another player's fighter to a duel and pays the action points. Their player then
+    # has to answer with answerChallenge. Returns an event {kind: "challenge", name, target, text,
+    # cost}. Raises ValueError if the fighter can't
+    def challenge(self, name, target):
+        problem = self.challengeProblem(name, target)
+        if problem:
+            raise ValueError(problem)
+        self.member(name)["ap"] -= CHALLENGE_COST
+        self.challenged = {"challenger": name, "target": target}
+        return self.event("challenge", name, f"{name} challenges {target} to a duel!", target=target,
+                          cost=CHALLENGE_COST)
+
+    # The challenged fighter's player says yes or no. Yes returns {kind: "accept", name, text,
+    # duel: {challenger, target}} for the screen to start the duel with. No returns
+    # {kind: "refuse", name, text, challenger, xpLost, pushed}: the fighter loses REFUSE_XP (only XP
+    # towards their next level, never a level) and is pushed a tile away if there's room (pushed
+    # is True then). Raises ValueError if nobody was challenged
+    def answerChallenge(self, accept, characters):
+        if self.challenged is None:
+            raise ValueError("Nobody has been challenged")
+        challenger, target = self.challenged["challenger"], self.challenged["target"]
+        if accept:
+            # the challenge stays open until the duel is over (finishDuel)
+            return self.event("accept", target, f"{target} accepts! The duel is on.",
+                              duel={"challenger": challenger, "target": target})
+        self.challenged = None
+        character = characters[target]
+        xpLost = min(REFUSE_XP, character.xp)
+        character.xp -= xpLost
+        member = self.member(target)
+        spot = self.pushBackSpot(self.member(challenger), member)
+        text = f"{target} refuses the duel"
+        text += f" and loses {xpLost} XP" if xpLost else ""
+        if spot:
+            member["x"], member["y"] = spot
+            text += ", backing away a tile"
+        return self.event("refuse", target, text + ".", challenger=challenger, xpLost=xpLost,
+                          pushed=spot is not None)
+
+    # The tile next to the member that's farthest from the challenger and can be stood on, or
+    # None if no tile gets them any farther away. Straight back is tried first
+    def pushBackSpot(self, challenger, member):
+        here = distance(challenger, member)
+        awayX = (member["x"] > challenger["x"]) - (member["x"] < challenger["x"])
+        awayY = (member["y"] > challenger["y"]) - (member["y"] < challenger["y"])
+        directions = [(awayX, awayY)] if abs(awayX) + abs(awayY) == 1 else []
+        directions += [step for step in ((1, 0), (-1, 0), (0, 1), (0, -1)) if step not in directions]
+        best, bestDistance = None, here
+        for dx, dy in directions:
+            x, y = member["x"] + dx, member["y"] + dy
+            if self.moveCost(x, y) is None:
+                continue
+            away = abs(x - challenger["x"]) + abs(y - challenger["y"])
+            if away > bestDistance:
+                best, bestDistance = (x, y), away
+        return best
+
+    # After a duel: both fighters keep the HP and mana they had left. The winner gets fight XP
+    # (more for beating someone stronger) and the loser is carried back to the nearest town like a
+    # fighter beaten by a wild enemy. result is Battle.result() with the challenger on side 0.
+    # Returns an event {kind: "duel", name, text, winner, loser, xp, levelsGained, history}; winner
+    # and loser are names (None for a draw) and history is the line for the fight history
+    def finishDuel(self, result, characters):
+        if self.challenged is None:
+            raise ValueError("There's no duel going on")
+        names = [self.challenged["challenger"], self.challenged["target"]]
+        self.challenged = None
+        for i, name in enumerate(names):
+            self.setHP(name, result["hp"][i], characters)
+            self.setMP(name, result["mp"][i], characters)
+
+        if result["winner"] is None:
+            text = f"The duel between {names[0]} and {names[1]} ended in a draw."
+            history = f"The fight between {names[0]} and {names[1]} ended in a draw (Adventure duel)"
+            return self.event("duel", names[0], text, winner=None, loser=None, xp=0, levelsGained=0, history=history)
+
+        winner, loser = names[result["winner"]], names[1 - result["winner"]]
+        xp = fightXP(characters[winner].powerLevel(), characters[loser].powerLevel(), "win")
+        levelsGained = characters[winner].gainXP(xp)
+        loserMember = self.member(loser)
+        loserMember["x"], loserMember["y"] = self.nearestTown(loserMember)
+        loserMember["hp"] = max(1, round(maxHP(characters[loser]) * KNOCKOUT_HP))
+        loserMember["ap"] = 0
+        text = f"{winner} beat {loser} in a duel! +{xp} XP."
+        if levelsGained:
+            text += f" Level up! {winner} reached level {characters[winner].level}."
+        text += f" {loser} was carried back to town."
+        how = "by knockout" if result["knockout"] else "on points"
+        history = f"{winner} has won the fight against {loser} {how} (Adventure duel)"
+        return self.event("duel", names[0], text, winner=winner, loser=loser, xp=xp, levelsGained=levelsGained,
+                          history=history)
+
     # The town tile closest to the member (the start tile if the area has no town)
     def nearestTown(self, member):
         towns = [(x, y) for y in range(self.area["height"]) for x in range(self.area["width"])
@@ -429,6 +558,8 @@ class Adventure:
                 member["player"] = character.owner
             kept.append(member)
         self.members = kept
+        if self.challenged and not all(self.member(name) for name in self.challenged.values()):
+            self.challenged = None
 
         # keep the turn order, following renames and dropping players with nobody left
         order = []
@@ -486,6 +617,10 @@ class Adventure:
 # A fighter's full HP, the same as in a battle
 def maxHP(character):
     return character.health * HP_PER_HEALTH
+
+# How many tiles apart two members are, walking up, down, left and right
+def distance(member, other):
+    return abs(member["x"] - other["x"]) + abs(member["y"] - other["y"])
 
 
 # ---------- what each action does ----------

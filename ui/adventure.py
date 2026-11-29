@@ -2,17 +2,19 @@ import random
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from core.adventure import Adventure, ACTION_POINTS, MAX_TEAM_SIZE, TILES, listAreas, loadArea, maxHP
+from core.adventure import Adventure, ACTION_POINTS, CHALLENGE_COST, MAX_TEAM_SIZE, REFUSE_XP, TILES, listAreas, \
+    loadArea, maxHP
 from core.battle import maxMana
 from core.enemies import loadEnemies
 from ui import theme
-from ui.battle import BattleWindow
+from ui.battle import BattleWindow, DuelWindow
 from ui.drawing import darker, lighter, drawFighter
 
 
 # Adventure mode: a hot-seat map. With no adventure going on it shows the setup (pick an area and
 # up to MAX_TEAM_SIZE fighters per player). Otherwise it shows the map, the teams and a log.
-# Meeting a wild enemy opens a BattleWindow (ui/battle.py) on top.
+# Meeting a wild enemy opens a BattleWindow (ui/battle.py) on top, and a duel between two players'
+# fighters opens a DuelWindow.
 # The rules are all in core/adventure.py; this screen only draws them and passes clicks along
 class AdventureScreen:
     TILE = 48               # size of a map tile in pixels
@@ -33,18 +35,21 @@ class AdventureScreen:
         "dojo": "#3f7a3a",
     }
     MOVE_COLOR = "#7dff8a"
+    RIVAL_COLOR = theme.RED
     SELECT_COLOR = theme.GOLD
     HP_COLOR = theme.GREEN
     LOW_HP_COLOR = theme.RED
 
     # adventure is the Adventure going on, or None. onChange(adventure) is called after every
-    # change (with None when the adventure ends) and saves the game
-    def __init__(self, parent, onBack, characters, players, adventure, onChange):
+    # change (with None when the adventure ends) and saves the game. onFight(historyLine) adds a
+    # finished duel to the fight history (onChange saves it straight after)
+    def __init__(self, parent, onBack, characters, players, adventure, onChange, onFight=None):
         self.onBack = onBack
         self.characters = characters
         self.players = players
         self.adventure = adventure
         self.onChange = onChange
+        self.onFight = onFight
         self.selected = None      # name of the fighter that was clicked
         self.bannerId = None      # after() id for hiding the turn banner
 
@@ -79,8 +84,8 @@ class AdventureScreen:
         box, body = theme.panel(self.content)
         box.grid(row=0, column=0, padx=16, pady=16)
         theme.label(body, "ADVENTURE", font=theme.TITLE_FONT).pack(padx=40, pady=(16, 4))
-        theme.label(body, "Take turns on one computer. Walk the map, train at dojos, rest in towns "
-                          "and battle the wild enemies in the grass and forests.",
+        theme.label(body, "Take turns on one computer. Walk the map, train at dojos, rest in towns, "
+                          "battle the wild enemies in the grass and forests, and challenge each other's fighters to duels.",
                     fg=theme.MUTED, wraplength=520, justify="center").pack(padx=30)
 
         # the areas that load. Broken area files are listed so they can be fixed
@@ -226,6 +231,8 @@ class AdventureScreen:
         self.fighterInfo.pack(fill="x", pady=(2, 8))
         self.actionRow = tk.Frame(fighterBody, bg=theme.PANEL)
         self.actionRow.pack(fill="x")
+        self.challengeRow = tk.Frame(fighterBody, bg=theme.PANEL)
+        self.challengeRow.pack(fill="x")
         self.hint = theme.label(fighterBody, "", fg=theme.MUTED, font=theme.SMALL_FONT, anchor="w", justify="left",
                                 wraplength=self.TEAM_WIDTH)
         self.hint.pack(fill="x", pady=(8, 0))
@@ -337,6 +344,15 @@ class AdventureScreen:
                                     dash=(4, 2), tags="marks")
             canvas.create_text(left + 5, top + 3, text=str(cost), anchor="nw", fill=self.MOVE_COLOR,
                                font=(theme.FONT, 10, "bold"), tags="marks")
+        # other players' fighters close enough to challenge
+        if member["player"] == self.adventure.currentPlayer():
+            for target in self.adventure.challengeTargets(self.selected):
+                rival = self.adventure.member(target)
+                left, top, right, bottom = self.tileBox(rival["x"], rival["y"])
+                canvas.create_rectangle(left + 5, top + 5, right - 5, bottom - 5, outline=self.RIVAL_COLOR, width=2,
+                                        tags="marks")
+                canvas.create_text(right - 5, bottom - 4, text="⚔", anchor="se", fill=self.RIVAL_COLOR,
+                                   font=(theme.FONT, 11, "bold"), tags="marks")
         left, top, right, bottom = self.tileBox(member["x"], member["y"])
         canvas.create_rectangle(left + 1, top + 1, right - 1, bottom - 1, outline=self.SELECT_COLOR, width=3, tags="marks")
 
@@ -443,6 +459,8 @@ class AdventureScreen:
     def updateFighterPanel(self):
         for widget in self.actionRow.winfo_children():
             widget.destroy()
+        for widget in self.challengeRow.winfo_children():
+            widget.destroy()
         adventure = self.adventure
         member = adventure.member(self.selected) if self.selected else None
         if member is None:
@@ -465,6 +483,16 @@ class AdventureScreen:
             if action["problem"]:
                 button.state(["disabled"])
                 problems.append(action["problem"])
+        # a Challenge button for each rival close enough, on this player's turn
+        if member["player"] == adventure.currentPlayer():
+            for target in adventure.challengeTargets(name):
+                button = ttk.Button(self.challengeRow, text=f"⚔ Challenge {target} ({CHALLENGE_COST} AP)",
+                                    style="Fight.TButton", command=lambda target=target: self.onChallengeClick(target))
+                button.pack(anchor="w", pady=(6, 0))
+                problem = adventure.challengeProblem(name, target)
+                if problem:
+                    button.state(["disabled"])
+                    problems.append(problem)
 
         turnProblem = adventure.turnProblem(member["name"])
         if member["player"] != adventure.currentPlayer():
@@ -475,6 +503,8 @@ class AdventureScreen:
             hint = turnProblem + ". Pick another fighter or End Turn."
         else:
             hint = "Click a green tile to move there."
+            if adventure.challengeTargets(name):
+                hint += " A rival is in reach: challenge them!"
             # the turn problems are already in the hint, so only list the action's own problems
             extra = sorted(set(problems))
             if extra:
@@ -563,12 +593,42 @@ class AdventureScreen:
             return
         self.handleEvent(event)
 
-    # After every move or action: save, then redraw. If the fighter met a wild enemy, the battle starts
+    # Challenges a rival, then asks their player whether they accept. Refusing costs the rival a
+    # little XP and pushes them back a tile; accepting starts the duel
+    def onChallengeClick(self, target):
+        adventure = self.adventure
+        try:
+            event = adventure.challenge(self.selected, target)
+        except ValueError as error:
+            self.hint.config(text=str(error))
+            return
+        self.handleEvent(event)
+        self.askToAccept()
+
+    def askToAccept(self):
+        adventure = self.adventure
+        challenger, target = adventure.challenged["challenger"], adventure.challenged["target"]
+        rival = adventure.member(target)
+        them, us = self.characters[challenger], self.characters[target]
+        accept = messagebox.askyesno(
+            f"{rival['player']}, you've been challenged!",
+            f"{challenger} (Lv {them.level}, {adventure.hp(challenger, self.characters)}/{maxHP(them)} HP) "
+            f"challenges {target} (Lv {us.level}, {adventure.hp(target, self.characters)}/{maxHP(us)} HP) to a duel!\n\n"
+            f"{rival['player']}, do you accept?\n\n"
+            f"The winner gets XP and the loser is carried back to town. "
+            f"Refusing costs {target} up to {REFUSE_XP} XP and pushes them back a tile.",
+            parent=self.frame)
+        self.handleEvent(adventure.answerChallenge(accept, self.characters))
+
+    # After every move or action: save, then redraw. If the fighter met a wild enemy, the battle
+    # starts; if a challenge was accepted, the duel does
     def handleEvent(self, event):
         self.onChange(self.adventure)
         self.redraw()
         if event.get("battle"):
             self.startBattle(event["name"], event["battle"])
+        elif event.get("duel"):
+            self.startDuel(event["duel"]["challenger"], event["duel"]["target"])
 
     # Opens the battle with the fighter's adventure HP and mana. When it ends, finishBattle puts
     # what they have left back on the adventure, gives XP or sends them back to town, and saves
@@ -585,6 +645,27 @@ class AdventureScreen:
 
         BattleWindow(self.frame, self.characters[name], enemy, adventure.hp(name, self.characters),
                      adventure.mp(name, self.characters), onBattleFinished, rare=battle["rare"])
+
+    # Opens the duel with both fighters' adventure HP and mana. When it ends, finishDuel puts what
+    # they have left back, gives the winner XP and sends the loser to town; the fight goes into the
+    # fight history and the game saves
+    def startDuel(self, challenger, target):
+        adventure = self.adventure
+        names = [challenger, target]
+
+        def onDuelFinished(result):
+            event = adventure.finishDuel(result, self.characters)
+            if self.onFight:
+                self.onFight(event["history"])
+            self.onChange(adventure)
+            if self.frame.winfo_exists():
+                self.redraw()
+            return event
+
+        DuelWindow(self.frame, [self.characters[name] for name in names],
+                   [adventure.member(name)["player"] for name in names],
+                   [adventure.hp(name, self.characters) for name in names],
+                   [adventure.mp(name, self.characters) for name in names], onDuelFinished)
 
     def onEndTurnClick(self):
         self.adventure.endTurn()

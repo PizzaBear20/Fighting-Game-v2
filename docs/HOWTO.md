@@ -109,6 +109,10 @@ while not battle.isOver():
 heroHP = battle.result()["hp"][0]
 ```
 
+For two players picking at the same time (like duels), have both pick from `availableActions`
+first, then `battle.takeRound([pick0, pick1])` plays them fastest first and returns the events.
+`DuelWindow` in `ui/battle.py` does this with hidden picks.
+
 To add a new action kind: list it in `Battle.availableActions`, do it in `Battle.doAction` with a
 new event `kind`, log it in `ui/fight.py` `logEvent` and animate it in `FightScene.playEvent`. The
 Adventure battle screen makes a button for every action it gets (`BattleWindow.showChoices`).
@@ -116,7 +120,7 @@ Adventure battle screen makes a button for every action it gets (`BattleWindow.s
 ## Tune balance
 
 - Adventure (action points, costs, healing, dojo bonus, team size, tile move costs, encounter
-  chances, knockout HP): top of `core/adventure.py`.
+  chances, knockout HP, challenge cost and range, refusal XP): top of `core/adventure.py`.
 - Wild enemy strength (stat growth per level, level scaling): top of `core/enemies.py`; each
   enemy's own stats and moves: `data/enemies.json`.
 - Fight/battle numbers: constants at the top of `core/battle.py`.

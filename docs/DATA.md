@@ -113,7 +113,9 @@ Event (one turn, returned by `Battle.takeTurn`):
 
 A status is a copy of the block that created it, with `turns` counting down.
 Auto fights (`simulateFight`) never produce `defend`, `run` or `runFailed` — the AI doesn't pick them.
-Adventure battles (`ui/battle.py`) do, since the player picks their own actions.
+Adventure battles (`ui/battle.py`) do, since the player picks their own actions. Duels are made
+with `canRun=False`, so they never have `run` or `runFailed`. `Battle.takeRound([action0, action1])`
+returns a list of these events, one per side that got to act, fastest first.
 
 Action (from `Battle.availableActions(side)`, passed back to `takeTurn`):
 
@@ -196,7 +198,8 @@ at most `MAX_LEVELS_ABOVE_RANGE` above the top of the range. `makeEnemy` returns
 ## Adventure (`core/adventure.py`)
 
 `Adventure` attributes: `area` (the loaded area dict), `members` (list, below), `turnOrder` (player
-names in turn order), `turnIndex` (whose turn), `day` (starts at 1), `log` (list of strings, newest last).
+names in turn order), `turnIndex` (whose turn), `day` (starts at 1), `log` (list of strings, newest last),
+`challenged` (`{challenger, target}` while a challenge or duel is open, else `None`; never saved).
 
 Member (one fighter on the adventure):
 
@@ -219,6 +222,18 @@ A `move` or `explore` that ran into a wild enemy also has `battle`: `{enemy, rar
 
 Battle event (from `finishBattle(name, result, enemy, characters)`): `{kind: "battle", name, text,
 outcome, xp, levelsGained}` with `outcome` `won`, `lost` or `ran`.
+
+Duel events (all have `kind, name, text`, and the text is logged):
+
+| From | `kind` | Extra keys |
+|---|---|---|
+| `challenge(name, target)` | `challenge` | `target`, `cost` |
+| `answerChallenge(True, characters)` | `accept` | `duel`: `{challenger, target}` — the screen opens the duel |
+| `answerChallenge(False, characters)` | `refuse` | `challenger`, `xpLost`, `pushed` (bool) |
+| `finishDuel(result, characters)` | `duel` | `winner`, `loser` (names, `None` on a draw), `xp`, `levelsGained`, `history` |
+
+`result` for `finishDuel` is `Battle.result()` with the challenger on side 0. `history` is the fight
+history line, like `"Zed has won the fight against Rex by knockout (Adventure duel)"`.
 
 ## Save file (`save_data.json`, version 6)
 

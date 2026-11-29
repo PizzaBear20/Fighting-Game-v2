@@ -287,6 +287,46 @@ class Battle:
         self.turnSide = None
         return event
 
+    # ---------- rounds (both sides pick at once) ----------
+
+    # Who goes first in a round where both sides picked at the same time: the faster fighter
+    # (buffs and debuffs counted), or a coin flip if they're just as fast. Returns [first, second]
+    def roundOrder(self):
+        speed0, speed1 = self.stat(0, 'speed'), self.stat(1, 'speed')
+        if speed0 > speed1 or (speed0 == speed1 and random.random() < 0.5):
+            return [0, 1]
+        return [1, 0]
+
+    # Raises ValueError with a message to show if either side's pick for the round isn't allowed
+    def checkRound(self, actions):
+        for i in (0, 1):
+            if self.availableActions(i):
+                self.checkAction(i, actions[i])
+
+    # Plays a round where each side picked their action before seeing the other's (a duel).
+    # actions is [side 0's action, side 1's action]; a side that loses the turn can pass None.
+    # The faster fighter acts first, then the other, unless the battle ended in between.
+    # Raises ValueError (before anything happens) if a pick isn't allowed. Returns the events
+    def takeRound(self, actions):
+        if self.isOver():
+            raise ValueError("The battle is already over")
+        self.checkRound(actions)
+        events = []
+        for i in self.roundOrder():
+            if self.isOver():
+                break
+            action = actions[i]
+            # what the first fighter did can change what the second can do. Getting frozen or
+            # burned out just loses the turn; anything else that's no longer possible becomes an attack
+            if self.availableActions(i):
+                try:
+                    action = self.checkAction(i, action)
+                except ValueError:
+                    action = self.availableActions(i)[0]
+            self.turnSide = i
+            events.append(self.takeTurn(i, action))
+        return events
+
     # Makes sure the action is one this fighter can do right now. Returns the matching
     # action from availableActions, or raises ValueError with a message to show the player
     def checkAction(self, i, action):
