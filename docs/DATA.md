@@ -1,0 +1,135 @@
+# Data shapes
+
+The dicts and objects passed around the game. If you change one of these, update this file
+(and, for anything saved, bump the save version — see [HOWTO.md](HOWTO.md)).
+
+## Global game state (`ui/app.py`)
+
+| Name | Type | Meaning |
+|---|---|---|
+| `characters` | `dict[str, Character]` | Every fighter, keyed by name. Names are unique. |
+| `players` | `list[str]` | Player names in the order they were added. |
+| `history` | `list[str]` | Fight result sentences, oldest first. |
+| `selectedName` | `str \| None` | Fighter shown on the fighter card. |
+
+## `Character` (`core/character.py`)
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `name` | str | Max 16 chars (checked in `ui/app.py`). |
+| `owner` | str | A name in `players`, or `UNASSIGNED` (`"Unassigned"`). |
+| `health`, `strength`, `speed`, `mana`, `battleIQ`, `defense` | int | Start at 1 each + random points. |
+| `specialMoves` | list of move dicts | See below. |
+| `look` | dict | See below. |
+| `level` | int | Starts at 1. |
+| `xp` | int | XP towards the *next* level (not total). |
+| `statPoints` | int | Unspent points from level ups. |
+
+`toDict()` / `fromDict()` convert to and from the saved form (same keys as above).
+`fromDict` fills defaults for fields older saves didn't have.
+
+## Look dict
+
+Every key in `PLAIN_LOOK`. Style keys hold one of the option strings from the matching list;
+color keys hold a `"#rrggbb"` string.
+
+| Style key | Options list | Color key |
+|---|---|---|
+| `build` | `BUILDS` | `bodyColor`, `skinColor` |
+| `gloveStyle` | `GLOVES` | `gloveColor` |
+| `face` | `FACES` | `eyeColor` |
+| `faceGear` | `FACE_GEAR` | `faceGearColor` |
+| `hairStyle` | `HAIR_STYLES` | `hairColor` |
+| `facialHair` | `FACIAL_HAIR` | (uses `hairColor`) |
+| `headwear` | `HEADWEAR` | `headwearColor` |
+| `outfit` | `OUTFITS` | `outfitColor` |
+| `pants` | `PANTS` | `pantsColor` |
+| `shoes` | `SHOES` | `shoeColor` |
+| `cape` | `CAPES` | `capeColor` |
+| `aura` | `AURAS` | `auraColor` |
+
+The first option in each list is the "plain" one. In presets, a color of `"skin"` means "same as
+`skinColor`".
+
+## Special move
+
+```python
+{"name": "Fire Punch", "blocks": [
+    {"effect": "damage", "power": 6},
+    {"effect": "burn", "power": 2, "turns": 3},
+]}
+```
+
+Blocks run in order. Each block is `{"effect": <block id>, <setting>: <value>, ...}`.
+
+| Block id | Settings (min–max) | Points | In a fight |
+|---|---|---|---|
+| `damage` | power 1–150 | power/3 | one dodgeable hit: strength + power |
+| `multiHit` | hits 2–5, power 1–75 | hits·power/3 + (hits−2)·2 | `hits` undodgeable hits: 0.7·strength + power |
+| `heal` | power 1–400 | power/8 | heal up to max HP (only chosen below 60% HP) |
+| `shield` | power 1–300 | power/6 | absorbs damage (only chosen with no shield) |
+| `burn` | power 1–30, turns 1–5 | power·turns/3 | status on enemy: damage each of their turns |
+| `freeze` | turns 1–3 | turns·5 | status on enemy: they lose turns (stacks turns) |
+| `buffStat` | stat, amount 1–30, turns 1–5 | amount·turns/3 | status on self: +amount to stat |
+| `debuffStat` | stat, amount 1–30, turns 1–5 | amount·turns/3 | status on enemy: −amount to stat |
+
+`stat` is one of `BUFF_STATS`: `strength`, `defense`, `speed`, `battleIQ`.
+Move points = `max(1, round(sum of block points))`. Mana cost = `BASE_MANA_COST` (15) + points.
+Source of truth for these numbers is `core/moves.py` — check there if they disagree.
+
+## Fight result (`core.fight.simulateFight`)
+
+```python
+{
+  "fighters": [fighter, fighter],   # snapshot dicts, see below
+  "events":   [event, ...],         # one per turn
+  "winner":   0 | 1 | None,         # None = draw
+  "knockout": bool,
+}
+```
+
+Fighter snapshot: `name, maxHP, attack, defense, speed, battleIQ, mana, maxMP, moves, look`.
+(`attack` is the character's `strength`; `maxHP` is `health * HP_PER_HEALTH`.)
+
+Event (one turn):
+
+| Key | Meaning |
+|---|---|
+| `attacker` | 0 or 1 — whose turn it was |
+| `kind` | `hit`, `crit`, `dodge`, `move`, `frozen`, `burnedOut` |
+| `move` | the move dict used, or `None` |
+| `hits` | list of `{damage, blocked, crit, dodged}` |
+| `heal`, `shieldGain`, `burn` | amounts this turn |
+| `applied` | statuses added: `{target, status}` |
+| `ended` | statuses that ran out: `{target, status}` |
+| `damage`, `blocked` | totals over `hits` |
+| `hp`, `mp`, `shield` | `[p0, p1]` after the turn |
+| `statuses` | `[[status...], [status...]]` after the turn |
+
+A status is a copy of the block that created it, with `turns` counting down.
+
+`ui/fight.py` animates these events; it never changes fight results.
+
+## Fight rewards (`core.leveling.awardFightXP`)
+
+List of two `{name, xp, levelsGained, level}` dicts, one per fighter.
+
+## Save file (`save_data.json`, version 4)
+
+```json
+{
+  "version": 4,
+  "players": ["Alice", "Bob"],
+  "characters": [ <Character.toDict()>, ... ],
+  "history": ["Zed has won the fight against Bob by knockout", ...]
+}
+```
+
+Version history (each has an upgrade step in `core/save.py`):
+
+| Version | Change |
+|---|---|
+| 1 | No `version` key. No players/owners. Moves were `{name, type, bonus}`. |
+| 2 | Added `players` and each fighter's `owner`. |
+| 3 | Moves became `{name, blocks}` (`convertOldMove`). |
+| 4 | Added `level`, `xp`, `statPoints` (`startingLevel` from power). |
