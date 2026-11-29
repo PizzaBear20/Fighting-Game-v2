@@ -92,9 +92,12 @@ Tk imports. If it needs the roster, pass `characters` / `players` in from `ui/ap
 If the mode keeps its own state between sessions, save it like the adventure: a field in
 `saveGame`/`loadGame` plus a save upgrade (see "Change the save format").
 
-For player-controlled battles, drive a `core.battle.Battle` yourself (this is what
-`ui/battle.py`'s `BattleWindow` does, one turn per click; reuse it, or subclass `FightScene` from
-`ui/fight.py` for the drawing and animations):
+For a simulated fight, call `simulateFight(c1, c2, startHP, startMP)` and show it with a
+`FightWindow` subclass, like `ui/battle.py`'s Adventure windows (`buildWindow` with your result,
+override `recordResult` for what the fight gives). For player-controlled battles, drive a
+`core.battle.Battle` yourself and subclass `FightScene` from `ui/fight.py` for the drawing and
+animations (the game had a window like this before Adventure fights became simulated; it's in git
+history as `ui/battle.py`'s old `BattleWindow`):
 
 ```python
 battle = Battle(hero, enemy, startHP=[heroHP, None], maxTurns=None)
@@ -111,11 +114,10 @@ heroHP = battle.result()["hp"][0]
 
 For two players picking at the same time (like duels), have both pick from `availableActions`
 first, then `battle.takeRound([pick0, pick1])` plays them fastest first and returns the events.
-`DuelWindow` in `ui/battle.py` does this with hidden picks.
 
 To add a new action kind: list it in `Battle.availableActions`, do it in `Battle.doAction` with a
-new event `kind`, log it in `ui/fight.py` `logEvent` and animate it in `FightScene.playEvent`. The
-Adventure battle screen makes a button for every action it gets (`BattleWindow.showChoices`).
+new event `kind`, log it in `ui/fight.py` `logEvent` and animate it in `FightScene.playEvent`. If
+the AI should use it, add it to `Battle.chooseAction`, since every fight is simulated right now.
 
 ## Tune balance
 

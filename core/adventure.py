@@ -384,10 +384,10 @@ class Adventure:
         return {"enemy": foe, "rare": enemy["rare"], "text": text}
 
     # After a battle with a wild enemy: the fighter keeps the HP and mana they had left, a win
-    # gives XP (and maybe level ups), and a knocked-out fighter wakes up in the nearest town with
+    # gives XP (and maybe level ups), and a beaten fighter wakes up in the nearest town with
     # a little HP and no action points left. result is Battle.result() with the fighter on side 0.
     # Returns an event {kind: "battle", name, text, outcome, xp, levelsGained}; outcome is "won",
-    # "lost" or "ran"
+    # "lost" or "draw" (a fight that hit the turn limit level on HP)
     def finishBattle(self, name, result, enemy, characters):
         character = characters[name]
         member = self.member(name)
@@ -407,10 +407,13 @@ class Adventure:
             member["x"], member["y"] = self.nearestTown(member)
             member["hp"] = max(1, round(maxHP(character) * KNOCKOUT_HP))
             member["ap"] = 0
-            text = f"{name} was knocked out by the {enemy.name} and carried back to town."
+            if result["knockout"]:
+                text = f"{name} was knocked out by the {enemy.name} and carried back to town."
+            else:
+                text = f"{name} lost to the {enemy.name} on points and limped back to town."
         else:
-            outcome = "ran"
-            text = f"{name} got away from the {enemy.name}."
+            outcome = "draw"
+            text = f"{name} and the {enemy.name} fought to a draw."
         return self.event("battle", name, text, outcome=outcome, xp=xp, levelsGained=levelsGained)
 
     # ---------- duels between players ----------

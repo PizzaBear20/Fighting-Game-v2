@@ -113,8 +113,8 @@ Event (one turn, returned by `Battle.takeTurn`):
 
 A status is a copy of the block that created it, with `turns` counting down.
 Auto fights (`simulateFight`) never produce `defend`, `run` or `runFailed` — the AI doesn't pick them.
-Adventure battles (`ui/battle.py`) do, since the player picks their own actions. Duels are made
-with `canRun=False`, so they never have `run` or `runFailed`. `Battle.takeRound([action0, action1])`
+Every fight in the game (Adventure battles and duels too) is an auto fight right now, so these only
+come from code that drives a `Battle` with its own picks. `Battle.takeRound([action0, action1])`
 returns a list of these events, one per side that got to act, fastest first.
 
 Action (from `Battle.availableActions(side)`, passed back to `takeTurn`):
@@ -221,7 +221,7 @@ A `move` or `explore` that ran into a wild enemy also has `battle`: `{enemy, rar
 `enemy` is a `Character` from `makeEnemy`.
 
 Battle event (from `finishBattle(name, result, enemy, characters)`): `{kind: "battle", name, text,
-outcome, xp, levelsGained}` with `outcome` `won`, `lost` or `ran`.
+outcome, xp, levelsGained}` with `outcome` `won`, `lost` or `draw`.
 
 Duel events (all have `kind, name, text`, and the text is logged):
 

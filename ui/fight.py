@@ -11,8 +11,8 @@ from ui.drawing import drawArena, drawFighter as drawLook, readable
 
 # The arena where a fight is drawn and animated: both fighters, their health and mana bars,
 # shields and statuses, and an animation for every kind of battle event. It never changes a
-# fight's result, it only shows it. FightWindow (auto fights) and ui/battle.py's BattleWindow
-# (Adventure battles the player controls) are both built on it.
+# fight's result, it only shows it. FightWindow (auto fights) is built on it, and ui/battle.py's
+# Adventure fight windows are FightWindows.
 #
 # A window using it calls setupScene() with the Battle's fighter snapshots, places self.canvas,
 # and sets self.logText to a text box for the fight log. Animations are generators that yield
@@ -646,18 +646,25 @@ class FightWindow(FightScene):
     # got their XP. rewards is the list from awardFightXP
     def __init__(self, parent, character1, character2, onFinish):
         self.characters = [character1, character2]
-        self.result = simulateFight(character1, character2)
-        self.events = self.result['events']
         self.onFinish = onFinish
+        self.buildWindow(parent, simulateFight(character1, character2), f"{character1.name} vs {character2.name}")
+
+    # Builds the window around a finished fight (simulateFight's result) and starts playing it.
+    # Adventure fights (ui/battle.py) use this with their own result and title
+    def buildWindow(self, parent, result, title):
+        self.result = result
+        self.events = result['events']
         self.recorded = False
 
         self.window = tk.Toplevel(parent)
-        self.window.title(f"{character1.name} vs {character2.name}")
+        self.window.title(title)
         self.window.resizable(False, False)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.configure(bg=theme.BG)
 
-        self.setupScene(self.window, self.result['fighters'])
+        self.setupScene(self.window, result['fighters'])
+        self.titles = self.barTitles()
+        self.drawHealthBars()
         self.canvas.grid(row=0, column=0, columnspan=3)
 
         self.speedScale = tk.Scale(self.window, from_=1, to=5, orient=tk.HORIZONTAL, label="Speed", length=160,
@@ -682,13 +689,21 @@ class FightWindow(FightScene):
     def animationSpeed(self):
         return self.speedScale.get()
 
+    # What the health bars call each fighter
+    def barTitles(self):
+        return [fighter['name'] for fighter in self.fighters]
+
     # The whole fight, start to finish. Each "yield" is a pause in milliseconds between frames
     def playFight(self):
         yield from self.playWalkIn()
-        yield from self.playIntro(f"{self.fighters[0]['name']}  VS  {self.fighters[1]['name']}")
+        yield from self.playOpening()
         for event in self.events:
             yield from self.playEvent(event)
         yield from self.playEnding()
+
+    # What's shown after the walk-in, before the first turn
+    def playOpening(self):
+        yield from self.playIntro(f"{self.fighters[0]['name']}  VS  {self.fighters[1]['name']}")
 
     def playEnding(self):
         if self.result['knockout']:
