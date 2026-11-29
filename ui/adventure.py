@@ -3,12 +3,16 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from core.adventure import Adventure, ACTION_POINTS, MAX_TEAM_SIZE, TILES, listAreas, loadArea, maxHP
+from core.battle import maxMana
+from core.enemies import loadEnemies
 from ui import theme
+from ui.battle import BattleWindow
 from ui.drawing import darker, lighter, drawFighter
 
 
 # Adventure mode: a hot-seat map. With no adventure going on it shows the setup (pick an area and
 # up to MAX_TEAM_SIZE fighters per player). Otherwise it shows the map, the teams and a log.
+# Meeting a wild enemy opens a BattleWindow (ui/battle.py) on top.
 # The rules are all in core/adventure.py; this screen only draws them and passes clicks along
 class AdventureScreen:
     TILE = 48               # size of a map tile in pixels
@@ -75,7 +79,8 @@ class AdventureScreen:
         box, body = theme.panel(self.content)
         box.grid(row=0, column=0, padx=16, pady=16)
         theme.label(body, "ADVENTURE", font=theme.TITLE_FONT).pack(padx=40, pady=(16, 4))
-        theme.label(body, "Take turns on one computer. Walk the map, train at dojos and rest in towns.",
+        theme.label(body, "Take turns on one computer. Walk the map, train at dojos, rest in towns "
+                          "and battle the wild enemies in the grass and forests.",
                     fg=theme.MUTED, wraplength=520, justify="center").pack(padx=30)
 
         # the areas that load. Broken area files are listed so they can be fixed
@@ -98,6 +103,11 @@ class AdventureScreen:
         if self.areas:
             self.areaChoice.current(0)
             self.showAreaDescription()
+        # without a working enemies file there are no wild battles, so say why
+        try:
+            loadEnemies()
+        except ValueError as error:
+            broken.append(f"{error}, so there won't be any wild enemies")
         for problem in broken:
             theme.label(body, "⚠ " + problem, fg=theme.RED, font=theme.SMALL_FONT).pack()
 
@@ -441,11 +451,12 @@ class AdventureScreen:
             self.hint.config(text="Click a fighter on the map or in the list.")
             return
         character = self.characters[member["name"]]
-        tile = TILES[adventure.tileUnder(member)]
+        name = member["name"]
         self.fighterName.config(text=f"{character.name}  ·  {member['player']}", fg=self.playerColor(member["player"]))
-        self.fighterInfo.config(text=f"Lv {character.level}  ·  HP {adventure.hp(member['name'], self.characters)}/{maxHP(character)}"
-                                     f"  ·  {member['ap']}/{ACTION_POINTS} action points\n"
-                                     f"On: {tile['name']} — {tile['about']}")
+        self.fighterInfo.config(text=f"Lv {character.level}  ·  HP {adventure.hp(name, self.characters)}/{maxHP(character)}"
+                                     f"  ·  MP {adventure.mp(name, self.characters)}/{maxMana(character.mana)}"
+                                     f"  ·  {member['ap']}/{ACTION_POINTS} AP\n"
+                                     f"On: {self.tileText(adventure.tileUnder(member))}")
         problems = []
         for action in adventure.availableActions(member["name"], self.characters):
             button = ttk.Button(self.actionRow, text=f"{action['name']} ({action['cost']} AP)", style="Accent.TButton",
@@ -501,7 +512,7 @@ class AdventureScreen:
         self.hideTurnBanner()
         adventure = self.adventure
         if self.selected and spot in adventure.moveChoices(self.selected):
-            self.handleEvent(adventure.move(self.selected, *spot))
+            self.handleEvent(adventure.move(self.selected, *spot, self.characters))
             return
         here = adventure.membersAt(*spot)
         if here:
@@ -523,12 +534,19 @@ class AdventureScreen:
         if spot is None:
             self.tileInfo.config(text="")
             return
-        tile = TILES[self.adventure.area["tiles"][spot[1]][spot[0]]]
-        text = f"{tile['name']} — {tile['about']}"
+        text = self.tileText(self.adventure.area["tiles"][spot[1]][spot[0]])
         here = [member["name"] for member in self.adventure.membersAt(*spot)]
         if here:
             text += "   Here: " + ", ".join(here)
         self.tileInfo.config(text=text)
+
+    # "Grass — Open fields." plus a warning if wild enemies live on that kind of tile here
+    def tileText(self, tileType):
+        tile = TILES[tileType]
+        text = f"{tile['name']} — {tile['about']}"
+        if self.adventure.hasEncounters(tileType):
+            text += " Wild enemies live here."
+        return text
 
     def onTeamClick(self, event):
         for top, bottom, name in self.teamRows:
@@ -545,11 +563,28 @@ class AdventureScreen:
             return
         self.handleEvent(event)
 
-    # After every move or action: save, then redraw. An action that starts a battle (like a
-    # future "explore") would open the battle here when its event asks for one
+    # After every move or action: save, then redraw. If the fighter met a wild enemy, the battle starts
     def handleEvent(self, event):
         self.onChange(self.adventure)
         self.redraw()
+        if event.get("battle"):
+            self.startBattle(event["name"], event["battle"])
+
+    # Opens the battle with the fighter's adventure HP and mana. When it ends, finishBattle puts
+    # what they have left back on the adventure, gives XP or sends them back to town, and saves
+    def startBattle(self, name, battle):
+        enemy = battle["enemy"]
+        adventure = self.adventure
+
+        def onBattleFinished(result):
+            event = adventure.finishBattle(name, result, enemy, self.characters)
+            self.onChange(adventure)
+            if self.frame.winfo_exists():
+                self.redraw()
+            return event
+
+        BattleWindow(self.frame, self.characters[name], enemy, adventure.hp(name, self.characters),
+                     adventure.mp(name, self.characters), onBattleFinished, rare=battle["rare"])
 
     def onEndTurnClick(self):
         self.adventure.endTurn()

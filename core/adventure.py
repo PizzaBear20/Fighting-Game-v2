@@ -1,14 +1,20 @@
 # Adventure mode: a hot-seat map game. Each player brings up to MAX_TEAM_SIZE of their fighters
 # onto a map of tiles. Players take turns; on your turn each of your fighters gets action points
-# to move, train or rest. A day passes once everyone has had a turn. Fighters keep their HP
-# between turns (and later, between battles). Every number for Adventure is at the top of this file.
+# to move, train, rest or explore. A day passes once everyone has had a turn. Walking through
+# grass or forest (or exploring there) can run into a wild enemy, and the screen then plays the
+# battle. Fighters keep their HP and mana between turns and between battles. Every number for
+# Adventure is at the top of this file.
 #
 # Maps ("areas") are JSON files in data/areas. Adding an area is just adding a file there.
+# Wild enemies are in data/enemies.json (see core/enemies.py); each area says which live where.
 import json
 import os
+import random
 
-from core.battle import HP_PER_HEALTH
+from core.battle import HP_PER_HEALTH, maxMana
 from core.character import UNASSIGNED
+from core.enemies import enemyLevel, loadEnemies, makeEnemy, pickEnemy
+from core.leveling import fightXP
 
 # ---------- settings ----------
 
@@ -21,6 +27,14 @@ ACTION_POINTS = 3
 # What each action costs in action points (moving costs the tile's moveCost below)
 REST_COST = 1
 TRAIN_COST = 2
+EXPLORE_COST = 1
+
+# Chance of meeting a wild enemy when stepping onto a tile that has them, and when exploring one
+MOVE_ENCOUNTER_CHANCE = 0.15
+EXPLORE_ENCOUNTER_CHANCE = 0.6
+
+# A fighter knocked out by a wild enemy wakes up in the nearest town with this much of their max HP
+KNOCKOUT_HP = 0.1
 
 # Resting heals this much of a fighter's max HP. Resting in a town heals them fully
 REST_HEAL = 0.25
@@ -64,8 +78,9 @@ def listAreas(areasDir=AREAS_DIR):
         return []
     return sorted(fileName[:-5] for fileName in os.listdir(areasDir) if fileName.endswith(".json"))
 
-# Reads data/areas/<areaId>.json and returns {id, name, description, width, height, tiles, start}.
-# tiles[y][x] is a tile type from TILES and start is (x, y). Raises ValueError if the file is wrong
+# Reads data/areas/<areaId>.json and returns {id, name, description, width, height, tiles, start,
+# encounters}. tiles[y][x] is a tile type from TILES and start is (x, y). encounters is
+# {tile type: {enemy id: weight}} for the tiles wild enemies live on. Raises ValueError if the file is wrong
 def loadArea(areaId, areasDir=AREAS_DIR):
     path = os.path.join(areasDir, areaId + ".json")
     try:
@@ -103,6 +118,19 @@ def loadArea(areaId, areasDir=AREAS_DIR):
     area["start"] = tuple(start)
     if not inArea(area, *area["start"]) or TILES[tileAt(area, *area["start"])]["moveCost"] is None:
         raise ValueError(f"area '{areaId}' starts on a tile you can't stand on")
+
+    # which wild enemies live on which tiles. Enemy ids that aren't in data/enemies.json are
+    # skipped when an encounter is rolled, so a typo there can't break the map
+    encounters = data.get("encounters", {})
+    if not isinstance(encounters, dict):
+        raise ValueError(f"area '{areaId}' encounters should be like {{\"grass\": {{\"slime\": 10}}}}")
+    area["encounters"] = {}
+    for tileType, table in encounters.items():
+        if tileType not in TILES:
+            raise ValueError(f"area '{areaId}' has encounters on an unknown tile '{tileType}'")
+        if not isinstance(table, dict) or not all(isinstance(weight, int) and weight > 0 for weight in table.values()):
+            raise ValueError(f"area '{areaId}' {tileType} encounters should be enemy ids with whole-number weights")
+        area["encounters"][tileType] = dict(table)
     return area
 
 def inArea(area, x, y):
@@ -114,7 +142,7 @@ def tileAt(area, x, y):
 
 # ---------- the adventure ----------
 
-# Each fighter in the adventure is a "member" dict: {name, player, x, y, hp, ap}.
+# Each fighter in the adventure is a "member" dict: {name, player, x, y, hp, mp, ap}.
 # name is the Character's name and player their owner. Methods that need the fighters
 # themselves take the game's characters dict (name -> Character)
 class Adventure:
@@ -125,6 +153,7 @@ class Adventure:
         self.turnIndex = 0    # whose turn it is, as an index into turnOrder
         self.day = 1
         self.log = []
+        self.enemies = None   # the wild enemies, loaded the first time someone might meet one
 
     # Starts a new adventure. teams is {player: [fighter names]}, in turn order.
     # Raises ValueError if the teams can't play
@@ -141,7 +170,7 @@ class Adventure:
                     raise ValueError(f"{name} isn't one of {player}'s fighters")
                 x, y = area["start"]
                 adventure.members.append({"name": name, "player": player, "x": x, "y": y,
-                                          "hp": maxHP(characters[name]), "ap": 0})
+                                          "hp": maxHP(characters[name]), "mp": 0, "ap": 0})
             adventure.turnOrder.append(player)
         if not adventure.turnOrder:
             raise ValueError("Pick at least one fighter to go on the adventure")
@@ -168,6 +197,10 @@ class Adventure:
 
     def tileUnder(self, member):
         return tileAt(self.area, member["x"], member["y"])
+
+    # Whether wild enemies live on this kind of tile in this area
+    def hasEncounters(self, tileType):
+        return bool(self.area["encounters"].get(tileType))
 
     def addLog(self, text):
         self.log.append(text)
@@ -237,8 +270,9 @@ class Adventure:
                 choices[(x, y)] = self.moveCost(x, y)
         return choices
 
-    # Moves the fighter one tile and returns an event (see doAction). Raises ValueError if they can't
-    def move(self, name, x, y):
+    # Moves the fighter one tile and returns an event (see doAction). Stepping onto a tile with
+    # wild enemies can start a battle (the event then has a "battle"). Raises ValueError if they can't
+    def move(self, name, x, y, characters):
         problem = self.moveProblem(name, x, y)
         if problem:
             raise ValueError(problem)
@@ -247,7 +281,11 @@ class Adventure:
         member["x"], member["y"] = x, y
         member["ap"] -= cost
         tile = TILES[self.tileUnder(member)]
-        return self.event("move", name, f"{name} {tile['arrive']}.", cost=cost)
+        event = self.event("move", name, f"{name} {tile['arrive']}.", cost=cost)
+        battle = self.encounter(member, characters[name], MOVE_ENCOUNTER_CHANCE)
+        if battle:
+            event["battle"] = battle
+        return event
 
     # ---------- other actions ----------
 
@@ -299,6 +337,78 @@ class Adventure:
     # For after a battle: sets the fighter's HP to what they had left (Battle.result()["hp"])
     def setHP(self, name, hp, characters):
         self.member(name)["hp"] = max(0, min(maxHP(characters[name]), round(hp)))
+
+    # Mana works the same way: it's kept between battles, up to what the fighter can hold
+    def mp(self, name, characters):
+        return min(self.member(name)["mp"], maxMana(characters[name].mana))
+
+    def setMP(self, name, mp, characters):
+        self.member(name)["mp"] = max(0, min(maxMana(characters[name].mana), round(mp)))
+
+    # ---------- wild enemies ----------
+
+    # The wild enemies from data/enemies.json. If that file is broken there are none
+    # (the Adventure setup screen shows why)
+    def wildEnemies(self):
+        if self.enemies is None:
+            try:
+                self.enemies = loadEnemies()
+            except ValueError:
+                self.enemies = {}
+        return self.enemies
+
+    # Maybe meets a wild enemy where the member stands. Returns {enemy, rare, text} for the screen
+    # to start a battle with (enemy is a Character at a level that fits the fighter), or None
+    def encounter(self, member, character, chance):
+        table = self.area["encounters"].get(self.tileUnder(member))
+        if not table or random.random() >= chance:
+            return None
+        enemy = pickEnemy(table, self.wildEnemies())
+        if enemy is None:
+            return None
+        foe = makeEnemy(enemy, enemyLevel(enemy, character.level))
+        rare = "A rare" if enemy["rare"] else "A wild"
+        text = f"{rare} {foe.name} (Lv {foe.level}) jumps out at {character.name}!"
+        self.addLog(text)
+        return {"enemy": foe, "rare": enemy["rare"], "text": text}
+
+    # After a battle with a wild enemy: the fighter keeps the HP and mana they had left, a win
+    # gives XP (and maybe level ups), and a knocked-out fighter wakes up in the nearest town with
+    # a little HP and no action points left. result is Battle.result() with the fighter on side 0.
+    # Returns an event {kind: "battle", name, text, outcome, xp, levelsGained}; outcome is "won",
+    # "lost" or "ran"
+    def finishBattle(self, name, result, enemy, characters):
+        character = characters[name]
+        member = self.member(name)
+        self.setHP(name, result["hp"][0], characters)
+        self.setMP(name, result["mp"][0], characters)
+        xp = 0
+        levelsGained = 0
+        if result["winner"] == 0:
+            outcome = "won"
+            xp = fightXP(character.powerLevel(), enemy.powerLevel(), "win")
+            levelsGained = character.gainXP(xp)
+            text = f"{name} beat the {enemy.name} (Lv {enemy.level})! +{xp} XP."
+            if levelsGained:
+                text += f" Level up! {name} reached level {character.level}."
+        elif result["winner"] == 1:
+            outcome = "lost"
+            member["x"], member["y"] = self.nearestTown(member)
+            member["hp"] = max(1, round(maxHP(character) * KNOCKOUT_HP))
+            member["ap"] = 0
+            text = f"{name} was knocked out by the {enemy.name} and carried back to town."
+        else:
+            outcome = "ran"
+            text = f"{name} got away from the {enemy.name}."
+        return self.event("battle", name, text, outcome=outcome, xp=xp, levelsGained=levelsGained)
+
+    # The town tile closest to the member (the start tile if the area has no town)
+    def nearestTown(self, member):
+        towns = [(x, y) for y in range(self.area["height"]) for x in range(self.area["width"])
+                 if tileAt(self.area, x, y) == "town"]
+        if not towns:
+            return self.area["start"]
+        return min(towns, key=lambda spot: abs(spot[0] - member["x"]) + abs(spot[1] - member["y"]))
 
     # ---------- keeping up with the roster ----------
 
@@ -358,7 +468,8 @@ class Adventure:
             member = {"name": memberData["name"], "player": memberData["player"],
                       "x": memberData.get("x", adventure.area["start"][0]),
                       "y": memberData.get("y", adventure.area["start"][1]),
-                      "hp": memberData.get("hp", 1), "ap": memberData.get("ap", 0)}
+                      "hp": memberData.get("hp", 1), "mp": memberData.get("mp", 0),
+                      "ap": memberData.get("ap", 0)}
             # a fighter standing somewhere the map no longer allows goes back to the start
             if adventure.moveCost(member["x"], member["y"]) is None:
                 member["x"], member["y"] = adventure.area["start"]
@@ -412,10 +523,25 @@ def doTrain(adventure, member, character):
     return adventure.event("train", character.name, text, cost=TRAIN_COST,
                            levelsGained=character.level - levelBefore)
 
+def exploreProblem(adventure, member, character):
+    tile = TILES[adventure.tileUnder(member)]
+    if not adventure.hasEncounters(adventure.tileUnder(member)):
+        return f"There's nothing to find on {tile['name'].lower()} tiles here"
+    return None
+
+# Searching the tile is much more likely to turn up a wild enemy than walking past
+def doExplore(adventure, member, character):
+    battle = adventure.encounter(member, character, EXPLORE_ENCOUNTER_CHANCE)
+    if battle:
+        return dict(kind="explore", name=character.name, text=battle["text"], cost=EXPLORE_COST, battle=battle)
+    return adventure.event("explore", character.name, f"{character.name} searched around but found nothing.",
+                           cost=EXPLORE_COST)
+
 # kind -> {name, cost, problem, do}. problem(adventure, member, character) returns why the action
-# can't be done (or None), on top of the turn and action point checks. To add an action like
-# "explore", write its functions and add it here: the buttons on the Adventure screen come from this
+# can't be done (or None), on top of the turn and action point checks. To add an action, write its
+# functions and add it here: the buttons on the Adventure screen come from this
 ACTIONS = {
     "rest": {"name": "Rest", "cost": REST_COST, "problem": restProblem, "do": doRest},
     "train": {"name": "Train", "cost": TRAIN_COST, "problem": None, "do": doTrain},
+    "explore": {"name": "Explore", "cost": EXPLORE_COST, "problem": exploreProblem, "do": doExplore},
 }

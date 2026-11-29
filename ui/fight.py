@@ -9,8 +9,15 @@ from core.moves import BLOCKS, STAT_LABELS, describeMove, moveCost, moveColor, b
 from ui import theme
 from ui.drawing import drawArena, drawFighter as drawLook, readable
 
-# A window that shows the fight happening
-class FightWindow:
+# The arena where a fight is drawn and animated: both fighters, their health and mana bars,
+# shields and statuses, and an animation for every kind of battle event. It never changes a
+# fight's result, it only shows it. FightWindow (auto fights) and ui/battle.py's BattleWindow
+# (Adventure battles the player controls) are both built on it.
+#
+# A window using it calls setupScene() with the Battle's fighter snapshots, places self.canvas,
+# and sets self.logText to a text box for the fight log. Animations are generators that yield
+# how many milliseconds to wait; put one in self.animation and call step() to play it
+class FightScene:
     WIDTH = 760
     HEIGHT = 420
     GROUND = 340
@@ -22,44 +29,19 @@ class FightWindow:
     CRIT_COLOR = "#ff8c42"
     DODGE_COLOR = "#7fd6ff"
     HEAL_COLOR = "#4cd964"
+    DEFEND_COLOR = "#7fd6ff"
+    RED_TEXT = "#ff5c5c"
     BURN_COLOR = BLOCKS["burn"]["color"]
     FREEZE_COLOR = BLOCKS["freeze"]["color"]
 
-    # onFinish(historyEvent, rewards) is called once the fight has a result and both fighters
-    # got their XP. rewards is the list from awardFightXP
-    def __init__(self, parent, character1, character2, onFinish):
-        self.characters = [character1, character2]
-        self.result = simulateFight(character1, character2)
-        self.fighters = self.result['fighters']
-        self.events = self.result['events']
-        self.onFinish = onFinish
+    # Makes the canvas inside parent (the window places it) and the state the drawing needs
+    def setupScene(self, parent, fighters):
+        self.fighters = fighters
         # text and aura colors come from each fighter's body color
         self.colors = [readable(fighter['look']['bodyColor']) for fighter in self.fighters]
-
-        self.window = tk.Toplevel(parent)
-        self.window.title(f"{character1.name} vs {character2.name}")
-        self.window.resizable(False, False)
-        self.window.protocol("WM_DELETE_WINDOW", self.close)
-        self.window.configure(bg=theme.BG)
-
-        self.canvas = tk.Canvas(self.window, width=self.WIDTH, height=self.HEIGHT, bg=self.SKY, highlightthickness=0)
-        self.canvas.grid(row=0, column=0, columnspan=3)
-
-        self.speedScale = tk.Scale(self.window, from_=1, to=5, orient=tk.HORIZONTAL, label="Speed", length=160,
-                                   bg=theme.BG, fg=theme.TEXT, troughcolor=theme.PANEL_LIGHT, highlightthickness=0,
-                                   activebackground=theme.BLUE, font=theme.SMALL_FONT, bd=0)
-        self.speedScale.set(2)
-        self.speedScale.grid(row=1, column=0, padx=12, pady=8, sticky="w")
-
-        self.skipButton = ttk.Button(self.window, text="Skip to End", command=self.skip)
-        self.skipButton.grid(row=1, column=1, padx=5, pady=8)
-
-        closeButton = ttk.Button(self.window, text="Close", command=self.close)
-        closeButton.grid(row=1, column=2, padx=12, pady=8, sticky="e")
-
-        self.logText = theme.textBox(self.window, height=7, width=90)
-        self.logText.config(font=theme.SMALL_FONT)
-        self.logText.grid(row=2, column=0, columnspan=3, padx=12, pady=(0, 12), sticky="ew")
+        # what the health bars call each fighter. Windows can change these, e.g. to add a level
+        self.titles = [fighter['name'] for fighter in self.fighters]
+        self.canvas = tk.Canvas(parent, width=self.WIDTH, height=self.HEIGHT, bg=self.SKY, highlightthickness=0)
 
         # Where each fighter is and what they are doing
         self.homeX = [270, 490]
@@ -72,33 +54,36 @@ class FightWindow:
         self.shownMP = [fighter['startMP'] for fighter in self.fighters]
         self.shownShield = [0, 0]
         self.shownStatuses = [[], []]    # burns, freezes, buffs and debuffs shown under each fighter
+        self.shownDefending = [False, False]
 
         self.eventsLogged = 0
-        self.recorded = False
         self.afterId = None
+        self.animation = None
 
         self.drawArena()
         self.drawHealthBars()
         self.drawFighter(0)
         self.drawFighter(1)
 
-        self.animation = self.playFight()
-        self.step()
+    # How much faster than normal the animation plays
+    def animationSpeed(self):
+        return 1
 
-    # Runs the next frame of the animation. playFight "yields" how many milliseconds to wait
+    # Runs the next frame of the animation. Animations "yield" how many milliseconds to wait
     def step(self):
         try:
             delay = next(self.animation)
         except StopIteration:
             self.afterId = None
             return
-        self.afterId = self.window.after(max(1, int(delay / self.speedScale.get())), self.step)
+        self.afterId = self.canvas.after(max(1, int(delay / self.animationSpeed())), self.step)
 
     def stopAnimation(self):
         if self.afterId is not None:
-            self.window.after_cancel(self.afterId)
+            self.canvas.after_cancel(self.afterId)
             self.afterId = None
-        self.animation.close()
+        if self.animation is not None:
+            self.animation.close()
 
     # ---------- drawing ----------
 
@@ -143,12 +128,15 @@ class FightWindow:
                     c.create_rectangle(barRight - 1 - mpWidth, 68, barRight - 1, 74, fill=self.MP_COLOR, outline="", tags="hud")
 
             hpText = f"HP {round(max(0, self.shownHP[i]))} / {fighter['maxHP']}"
+            mpText = f"MP {round(self.shownMP[i])} / {fighter['maxMP']}"
             if i == 0:
-                c.create_text(barLeft, 28, text=fighter['name'], anchor="w", fill=self.colors[i], font=("Helvetica", 15, "bold"), tags="hud")
+                c.create_text(barLeft, 28, text=self.titles[i], anchor="w", fill=self.colors[i], font=("Helvetica", 15, "bold"), tags="hud")
                 c.create_text(barRight, 28, text=hpText, anchor="e", fill="#cfd3e6", font=("Helvetica", 11), tags="hud")
+                c.create_text(barLeft, 84, text=mpText, anchor="w", fill=self.MP_COLOR, font=("Helvetica", 9), tags="hud")
             else:
-                c.create_text(barRight, 28, text=fighter['name'], anchor="e", fill=self.colors[i], font=("Helvetica", 15, "bold"), tags="hud")
+                c.create_text(barRight, 28, text=self.titles[i], anchor="e", fill=self.colors[i], font=("Helvetica", 15, "bold"), tags="hud")
                 c.create_text(barLeft, 28, text=hpText, anchor="w", fill="#cfd3e6", font=("Helvetica", 11), tags="hud")
+                c.create_text(barRight, 84, text=mpText, anchor="e", fill=self.MP_COLOR, font=("Helvetica", 9), tags="hud")
 
     # Draws a fighter with their own look in their current pose
     def drawFighter(self, i):
@@ -161,6 +149,9 @@ class FightWindow:
         if self.shownShield[i] > 0 and self.poses[i] != "down":
             self.canvas.create_oval(x - 62, g - 160, x + 62, g + 12, outline=self.SHIELD_COLOR, width=3, tags=tag)
             self.canvas.create_text(x, badgeY, text=f"Shield {self.shownShield[i]}", fill=self.SHIELD_COLOR, font=("Helvetica", 10, "bold"), tags=tag)
+            badgeY += 15
+        if self.shownDefending[i] and self.poses[i] != "down":
+            self.canvas.create_text(x, badgeY, text="DEFENDING", fill=self.DEFEND_COLOR, font=("Helvetica", 10, "bold"), tags=tag)
             badgeY += 15
         if self.shownStatuses[i] and self.poses[i] != "down":
             self.drawStatuses(i, x, badgeY, tag)
@@ -273,12 +264,8 @@ class FightWindow:
 
     # ---------- animation ----------
 
-    # The whole fight, start to finish. Each "yield" is a pause in milliseconds between frames
-    def playFight(self):
-        name1 = self.fighters[0]['name']
-        name2 = self.fighters[1]['name']
-
-        # fighters walk in
+    # Both fighters walk in from the sides to their spots
+    def playWalkIn(self):
         startX = list(self.x)
         frames = 30
         for frame in range(1, frames + 1):
@@ -287,7 +274,9 @@ class FightWindow:
                 self.drawFighter(i)
             yield 25
 
-        self.announce(f"{name1}  VS  {name2}")
+    # Shows the title (like "Zed VS Bob") and logs both fighters' stats and moves
+    def playIntro(self, title):
+        self.announce(title)
         for fighter in self.fighters:
             self.log(f"{fighter['name']}: {fighter['maxHP']} HP, {fighter['attack']} strength, {fighter['defense']} defense, "
                      f"{fighter['speed']} speed, {fighter['battleIQ']} battle IQ, {fighter['maxMP']} MP")
@@ -301,11 +290,7 @@ class FightWindow:
         yield 700
         self.canvas.delete("announce")
 
-        for event in self.events:
-            yield from self.playEvent(event)
-
-        yield from self.playEnding()
-
+    # Plays one turn's event from the battle
     def playEvent(self, event):
         attacker = event['attacker']
         move = event['move']
@@ -319,6 +304,17 @@ class FightWindow:
             yield from self.playFrozen(attacker)
         elif event['kind'] == 'burnedOut':
             self.logEvent(event)
+        elif event['kind'] == 'defend':
+            self.logEvent(event)
+            self.shownDefending = list(event['defending'])
+            self.drawFighter(attacker)
+            yield from self.popText(attacker, "DEFEND!", self.DEFEND_COLOR)
+        elif event['kind'] == 'run':
+            # the window plays the running away itself (see playRunAway), since it ends the battle
+            self.logEvent(event)
+        elif event['kind'] == 'runFailed':
+            self.logEvent(event)
+            yield from self.playRunFailed(attacker)
         else:
             if move is not None:
                 yield from self.castMove(attacker, move)
@@ -335,9 +331,82 @@ class FightWindow:
 
         self.shownShield = list(event['shield'])
         self.shownStatuses = event['statuses']
+        self.shownDefending = list(event['defending'])
         for i in (0, 1):
             self.drawFighter(i)
         yield 150
+
+    # Text pops up over a fighter and floats away
+    def popText(self, i, text, color):
+        popup = self.floatText(i, text, color)
+        for frame in range(12):
+            self.canvas.move(popup, 0, -2)
+            yield 35
+        self.canvas.delete(popup)
+
+    # The fighter turns to run, then stumbles back to face the fight
+    def playRunFailed(self, i):
+        popup = self.floatText(i, "CAN'T ESCAPE!", self.RED_TEXT)
+        self.facing[i] = -self.facing[i]
+        for frame in range(1, 7):
+            self.x[i] = self.homeX[i] + self.facing[i] * frame * 4
+            self.canvas.move(popup, 0, -2)
+            self.drawFighter(i)
+            yield 30
+        self.facing[i] = -self.facing[i]
+        for frame in range(5, -1, -1):
+            self.x[i] = self.homeX[i] - self.facing[i] * frame * 4
+            self.canvas.move(popup, 0, -2)
+            self.drawFighter(i)
+            yield 30
+        self.canvas.delete(popup)
+
+    # The fighter turns around and runs off their side of the screen
+    def playRunAway(self, i):
+        self.facing[i] = -self.facing[i]
+        self.poses[i] = "stand"
+        target = -80 if self.homeX[i] < self.WIDTH / 2 else self.WIDTH + 80
+        startX = self.x[i]
+        frames = 18
+        for frame in range(1, frames + 1):
+            self.x[i] = startX + (target - startX) * frame / frames
+            self.drawFighter(i)
+            yield 25
+
+    # The loser staggers and falls, then "K.O.!"
+    def playKnockout(self, loser):
+        self.poses[loser] = "hit"
+        self.drawFighter(loser)
+        yield 250
+        self.poses[loser] = "down"
+        self.drawFighter(loser)
+        self.announce("K.O.!", "#ff5c5c")
+        yield 900
+
+    # Puts both fighters back on their spots with nothing moving, showing the battle's last event.
+    # The winner (0, 1 or None) gets the "win" pose and a knocked-out loser stays down
+    def showFinalPoses(self, events, winner, knockout):
+        self.canvas.delete("temp")
+        for i in (0, 1):
+            self.x[i] = self.homeX[i]
+            self.flash[i] = False
+            self.lift[i] = 0
+            if events:
+                self.shownHP[i] = events[-1]['hp'][i]
+                self.shownMP[i] = events[-1]['mp'][i]
+                self.shownShield[i] = events[-1]['shield'][i]
+                self.shownStatuses[i] = events[-1]['statuses'][i]
+                self.shownDefending[i] = False
+            if winner is None:
+                self.poses[i] = "stand"
+            elif i == winner:
+                self.poses[i] = "win"
+            elif knockout:
+                self.poses[i] = "down"
+            else:
+                self.poses[i] = "stand"
+            self.drawFighter(i)
+        self.drawHealthBars()
 
     # The move's name flashes up and the fighter glows in the move's color
     def castMove(self, i, move):
@@ -568,17 +637,62 @@ class FightWindow:
             self.poses[defender] = "stand"
             self.drawFighter(defender)
 
+
+
+# A window that shows an auto fight from the Characters screen: the whole fight is worked out
+# up front with simulateFight, then played back on a FightScene
+class FightWindow(FightScene):
+    # onFinish(historyEvent, rewards) is called once the fight has a result and both fighters
+    # got their XP. rewards is the list from awardFightXP
+    def __init__(self, parent, character1, character2, onFinish):
+        self.characters = [character1, character2]
+        self.result = simulateFight(character1, character2)
+        self.events = self.result['events']
+        self.onFinish = onFinish
+        self.recorded = False
+
+        self.window = tk.Toplevel(parent)
+        self.window.title(f"{character1.name} vs {character2.name}")
+        self.window.resizable(False, False)
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        self.window.configure(bg=theme.BG)
+
+        self.setupScene(self.window, self.result['fighters'])
+        self.canvas.grid(row=0, column=0, columnspan=3)
+
+        self.speedScale = tk.Scale(self.window, from_=1, to=5, orient=tk.HORIZONTAL, label="Speed", length=160,
+                                   bg=theme.BG, fg=theme.TEXT, troughcolor=theme.PANEL_LIGHT, highlightthickness=0,
+                                   activebackground=theme.BLUE, font=theme.SMALL_FONT, bd=0)
+        self.speedScale.set(2)
+        self.speedScale.grid(row=1, column=0, padx=12, pady=8, sticky="w")
+
+        self.skipButton = ttk.Button(self.window, text="Skip to End", command=self.skip)
+        self.skipButton.grid(row=1, column=1, padx=5, pady=8)
+
+        closeButton = ttk.Button(self.window, text="Close", command=self.close)
+        closeButton.grid(row=1, column=2, padx=12, pady=8, sticky="e")
+
+        self.logText = theme.textBox(self.window, height=7, width=90)
+        self.logText.config(font=theme.SMALL_FONT)
+        self.logText.grid(row=2, column=0, columnspan=3, padx=12, pady=(0, 12), sticky="ew")
+
+        self.animation = self.playFight()
+        self.step()
+
+    def animationSpeed(self):
+        return self.speedScale.get()
+
+    # The whole fight, start to finish. Each "yield" is a pause in milliseconds between frames
+    def playFight(self):
+        yield from self.playWalkIn()
+        yield from self.playIntro(f"{self.fighters[0]['name']}  VS  {self.fighters[1]['name']}")
+        for event in self.events:
+            yield from self.playEvent(event)
+        yield from self.playEnding()
+
     def playEnding(self):
-        winner = self.result['winner']
         if self.result['knockout']:
-            loser = 1 - winner
-            self.poses[loser] = "hit"
-            self.drawFighter(loser)
-            yield 250
-            self.poses[loser] = "down"
-            self.drawFighter(loser)
-            self.announce("K.O.!", "#ff5c5c")
-            yield 900
+            yield from self.playKnockout(1 - self.result['winner'])
         else:
             self.announce("TIME!", "#ff5c5c")
             yield 900
@@ -586,27 +700,8 @@ class FightWindow:
 
     # Puts everything in its final position, shows the winner and saves the result to history
     def showResult(self):
-        self.canvas.delete("temp")
         winner = self.result['winner']
-        for i in (0, 1):
-            self.x[i] = self.homeX[i]
-            self.flash[i] = False
-            self.lift[i] = 0
-            if self.events:
-                self.shownHP[i] = self.events[-1]['hp'][i]
-                self.shownMP[i] = self.events[-1]['mp'][i]
-                self.shownShield[i] = self.events[-1]['shield'][i]
-                self.shownStatuses[i] = self.events[-1]['statuses'][i]
-            if winner is None:
-                self.poses[i] = "stand"
-            elif i == winner:
-                self.poses[i] = "win"
-            elif self.result['knockout']:
-                self.poses[i] = "down"
-            else:
-                self.poses[i] = "stand"
-            self.drawFighter(i)
-        self.drawHealthBars()
+        self.showFinalPoses(self.events, winner, self.result['knockout'])
 
         if winner is None:
             self.announce("DRAW!", "#cfd3e6")

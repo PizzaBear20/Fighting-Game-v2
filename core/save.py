@@ -10,7 +10,7 @@ from core.moves import convertOldMove, movePoints
 SAVE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "save_data.json")
 
 # The version of the save format this game writes. Saves from before versions were added count as 1
-SAVE_VERSION = 5
+SAVE_VERSION = 6
 
 
 # Raised when the save can't be read. By then the broken file has been renamed to brokenFile
@@ -51,12 +51,20 @@ def upgradeToVersion4(data):
 def upgradeToVersion5(data):
     data["adventure"] = None
 
+# Version 6 added wild battles, so adventure fighters keep their mana between battles too.
+# Fighters already on an adventure start with none
+def upgradeToVersion6(data):
+    if data.get("adventure"):
+        for member in data["adventure"].get("members", []):
+            member.setdefault("mp", 0)
+
 # version a save is at -> the step that upgrades it to the next version
 UPGRADES = {
     1: upgradeToVersion2,
     2: upgradeToVersion3,
     3: upgradeToVersion4,
     4: upgradeToVersion5,
+    5: upgradeToVersion6,
 }
 
 # Runs the upgrade steps one at a time until the save data is at SAVE_VERSION

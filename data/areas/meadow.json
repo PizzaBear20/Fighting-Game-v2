@@ -14,5 +14,9 @@
     "..f..~~~.....~~.",
     ".fff.......~~~..",
     "ffff..D...~~~..."
-  ]
+  ],
+  "encounters": {
+    "grass": {"slime": 10, "hopper": 8, "sprout": 4},
+    "forest": {"sprout": 6, "wolf": 8, "bandit": 6, "guardian": 1}
+  }
 }

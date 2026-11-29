@@ -1,0 +1,112 @@
+{
+  "legend": "Wild enemies for Adventure battles. stats are at the lowest level in levels; look and move blocks use the same format as fighters. Areas say where each enemy lives (\"encounters\" in data/areas/*.json).",
+  "enemies": {
+    "slime": {
+      "name": "Slime",
+      "levels": [1, 3],
+      "stats": {"health": 3, "strength": 2, "speed": 1, "mana": 2, "battleIQ": 1, "defense": 2},
+      "look": {
+        "build": "big", "bodyColor": "#4cd964", "skinColor": "#8fd16a", "face": "happy", "eyeColor": "#1b1b24",
+        "gloveStyle": "bare", "gloveColor": "#8fd16a", "hairStyle": "none", "aura": "glow", "auraColor": "#4cd964"
+      },
+      "moves": [
+        {"name": "Goo Splash", "blocks": [
+          {"effect": "damage", "power": 4},
+          {"effect": "debuffStat", "stat": "speed", "amount": 2, "turns": 2}
+        ]}
+      ]
+    },
+    "hopper": {
+      "name": "Field Hopper",
+      "levels": [1, 3],
+      "stats": {"health": 2, "strength": 2, "speed": 4, "mana": 1, "battleIQ": 2, "defense": 1},
+      "look": {
+        "build": "thin", "bodyColor": "#c68642", "skinColor": "#e0ac69", "face": "smirk", "eyeColor": "#4a2f1b",
+        "gloveStyle": "wraps", "gloveColor": "#f5f6fa", "hairStyle": "spiky", "hairColor": "#8d5524",
+        "shoes": "sneakers", "shoeColor": "#f5f6fa", "pants": "shorts", "pantsColor": "#16a085"
+      },
+      "moves": [
+        {"name": "Double Kick", "blocks": [
+          {"effect": "multiHit", "hits": 2, "power": 2}
+        ]}
+      ]
+    },
+    "sprout": {
+      "name": "Thorn Sprout",
+      "levels": [2, 4],
+      "stats": {"health": 3, "strength": 2, "speed": 1, "mana": 3, "battleIQ": 2, "defense": 3},
+      "look": {
+        "build": "normal", "bodyColor": "#16a085", "skinColor": "#8fd16a", "face": "angry", "eyeColor": "#c0392b",
+        "gloveStyle": "claws", "gloveColor": "#2c5e30", "hairStyle": "spiky", "hairColor": "#4cd964",
+        "outfit": "none", "cape": "scarf", "capeColor": "#ff6bcb"
+      },
+      "moves": [
+        {"name": "Thorn Prick", "blocks": [
+          {"effect": "damage", "power": 3},
+          {"effect": "burn", "power": 2, "turns": 2}
+        ]}
+      ]
+    },
+    "wolf": {
+      "name": "Forest Wolf",
+      "levels": [2, 5],
+      "stats": {"health": 3, "strength": 4, "speed": 3, "mana": 1, "battleIQ": 2, "defense": 1},
+      "look": {
+        "build": "normal", "bodyColor": "#7f8c8d", "skinColor": "#c7c7d1", "face": "fierce", "eyeColor": "#ffcc00",
+        "gloveStyle": "claws", "gloveColor": "#2f3542", "hairStyle": "spiky", "hairColor": "#a4b0be",
+        "facialHair": "stubble", "pants": "shorts", "pantsColor": "#2f3542"
+      },
+      "moves": [
+        {"name": "Pack Bite", "blocks": [
+          {"effect": "damage", "power": 6}
+        ]},
+        {"name": "Howl", "blocks": [
+          {"effect": "buffStat", "stat": "strength", "amount": 3, "turns": 3}
+        ]}
+      ]
+    },
+    "bandit": {
+      "name": "Moss Bandit",
+      "levels": [2, 5],
+      "stats": {"health": 3, "strength": 3, "speed": 3, "mana": 2, "battleIQ": 3, "defense": 2},
+      "look": {
+        "build": "thin", "bodyColor": "#2f3542", "skinColor": "#c68642", "face": "smirk", "eyeColor": "#16a085",
+        "faceGear": "mask", "faceGearColor": "#2c5e30", "hairStyle": "none",
+        "headwear": "headband", "headwearColor": "#16a085", "outfit": "jacket", "outfitColor": "#2c5e30",
+        "pants": "pants", "pantsColor": "#2f3542", "shoes": "boots", "shoeColor": "#8d6e63",
+        "gloveStyle": "wraps", "gloveColor": "#a4b0be", "cape": "scarf", "capeColor": "#16a085"
+      },
+      "moves": [
+        {"name": "Sneak Jab", "blocks": [
+          {"effect": "damage", "power": 5}
+        ]},
+        {"name": "Dirt Toss", "blocks": [
+          {"effect": "debuffStat", "stat": "battleIQ", "amount": 3, "turns": 2}
+        ]}
+      ]
+    },
+    "guardian": {
+      "name": "Oak Guardian",
+      "rare": true,
+      "levels": [4, 6],
+      "stats": {"health": 7, "strength": 5, "speed": 2, "mana": 4, "battleIQ": 3, "defense": 6},
+      "look": {
+        "build": "big", "bodyColor": "#5b3a1e", "skinColor": "#8d6e63", "face": "calm", "eyeColor": "#ffcc00",
+        "gloveStyle": "bare", "gloveColor": "#8d6e63", "hairStyle": "afro", "hairColor": "#4cd964",
+        "facialHair": "beard", "headwear": "crown", "headwearColor": "#4cd964",
+        "outfit": "robe", "outfitColor": "#2c5e30", "aura": "glow", "auraColor": "#ffcc00"
+      },
+      "moves": [
+        {"name": "Root Slam", "blocks": [
+          {"effect": "damage", "power": 10}
+        ]},
+        {"name": "Bark Skin", "blocks": [
+          {"effect": "shield", "power": 30}
+        ]},
+        {"name": "Sap Mend", "blocks": [
+          {"effect": "heal", "power": 30}
+        ]}
+      ]
+    }
+  }
+}

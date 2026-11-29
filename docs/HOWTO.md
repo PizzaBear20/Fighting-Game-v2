@@ -11,8 +11,8 @@ Checklists of every place that has to change. After any of these, update the doc
    and if it isn't always useful add a rule in `Battle.blockIsUseful`. If it's a status, handle it
    in `Battle.startTurn`, `Battle.turnPreview` (if it changes HP or skips the turn), `Battle.stat`,
    `statusLabel` and `describeStatus`.
-3. `ui/fight.py`: show it in `playEvent` / `logEvent` (fights skip unknown blocks, so this is
-   needed for it to look right, not to work).
+3. `ui/fight.py`: show it in `FightScene.playEvent` / `logEvent` (fights skip unknown blocks, so
+   this is needed for it to look right, not to work). Auto fights and Adventure battles both use it.
 4. Nothing to do in the Move Creator — it builds itself from `BLOCKS`.
 5. Update the block table in `docs/DATA.md`.
 
@@ -50,24 +50,36 @@ use in `core/battle.py` (`battleFighter`, `Battle.stat`); `STATS` in `ui/app.py`
 ## Add an Adventure area (map)
 
 1. Copy `data/areas/meadow.json` to `data/areas/<id>.json` and change `name`, `description`,
-   `rows` and `start`. Letters are listed in DATA.md ("Area file").
+   `rows`, `start` and `encounters`. Letters are listed in DATA.md ("Area file").
 2. That's it: the setup screen lists every file in `data/areas`. If the file is wrong, the setup
    screen shows why (from `loadArea`) instead of offering it.
+
+## Add a wild enemy
+
+1. Add an entry to `data/enemies.json` (shape in DATA.md, "Enemy file"): name, level range, stats
+   at the lowest level, a look and moves built from blocks. An easy way to get a look is to make a
+   fighter in the Customize window and copy their `look` from the save.
+2. Add its id with a weight to the `encounters` of the areas and tile types it should live on.
+3. No code needed. If the file is wrong, the Adventure setup screen shows why.
+
+To make every wild battle easier or harder, change the numbers at the top of `core/enemies.py`
+(stat growth per level, how much the fighter's level pushes enemy levels up) and the encounter
+chances / knockout HP at the top of `core/adventure.py`.
 
 A new **tile type** needs code: add it to `TILES` in `core/adventure.py` (with a new letter),
 give it a color in `TILE_COLORS` and, if you like, details in `drawTileDetails` in `ui/adventure.py`,
 and add it to the table in DATA.md.
 
-## Add an Adventure action (e.g. "explore")
+## Add an Adventure action
 
 1. `core/adventure.py`: add a cost constant at the top, write `doX(adventure, member, character)`
    that does it and returns `adventure.event(kind, name, text, ...)`, optionally a
    `xProblem(adventure, member, character)` returning why it can't be done (e.g. only on some
    tiles), and add it to `ACTIONS`. The button appears on the Adventure screen by itself.
-2. To start a battle from it, put what the screen needs in the event (e.g. `battle={"enemy": ...}`)
-   and handle it in `AdventureScreen.handleEvent` in `ui/adventure.py`: open the battle with
-   `Battle(character, enemy, startHP=[adventure.hp(name, characters), None])` (see below), and when
-   it's over call `adventure.setHP(name, result["hp"][0], characters)` and `onChange(adventure)`.
+2. To start a wild battle from it (like Explore does), call
+   `adventure.encounter(member, character, chance)` and, if it returns something, put it in the
+   event as `battle`. `AdventureScreen.handleEvent` opens the `BattleWindow` for any event with a
+   `battle`, and `finishBattle` handles the result.
 3. Update the event kinds in DATA.md.
 
 ## Build a real game mode (PvP / Campaign)
@@ -80,7 +92,9 @@ Tk imports. If it needs the roster, pass `characters` / `players` in from `ui/ap
 If the mode keeps its own state between sessions, save it like the adventure: a field in
 `saveGame`/`loadGame` plus a save upgrade (see "Change the save format").
 
-For player-controlled battles (like Adventure will need), drive a `core.battle.Battle` yourself:
+For player-controlled battles, drive a `core.battle.Battle` yourself (this is what
+`ui/battle.py`'s `BattleWindow` does, one turn per click; reuse it, or subclass `FightScene` from
+`ui/fight.py` for the drawing and animations):
 
 ```python
 battle = Battle(hero, enemy, startHP=[heroHP, None], maxTurns=None)
@@ -96,11 +110,15 @@ heroHP = battle.result()["hp"][0]
 ```
 
 To add a new action kind: list it in `Battle.availableActions`, do it in `Battle.doAction` with a
-new event `kind`, and log it in `ui/fight.py` `logEvent`.
+new event `kind`, log it in `ui/fight.py` `logEvent` and animate it in `FightScene.playEvent`. The
+Adventure battle screen makes a button for every action it gets (`BattleWindow.showChoices`).
 
 ## Tune balance
 
-- Adventure (action points, costs, healing, dojo bonus, team size, tile move costs): top of `core/adventure.py`.
+- Adventure (action points, costs, healing, dojo bonus, team size, tile move costs, encounter
+  chances, knockout HP): top of `core/adventure.py`.
+- Wild enemy strength (stat growth per level, level scaling): top of `core/enemies.py`; each
+  enemy's own stats and moves: `data/enemies.json`.
 - Fight/battle numbers: constants at the top of `core/battle.py`.
 - XP, levels, budget, slots: constants at the top of `core/leveling.py`.
 - Block costs and limits: `addBlock` calls and constants in `core/moves.py`.
@@ -128,6 +146,9 @@ print(loadGame(saveFile=path))   # (characters, players, history, adventure)
 ```
 
 An adventure can be played the same way: `Adventure.start(loadArea("meadow"), {"P1": ["A"]}, characters)`,
-then `move`, `doAction`, `endTurn`, and `saveGame(..., adventure, saveFile=path)`.
+then `move(name, x, y, characters)`, `doAction`, `endTurn`, and `saveGame(..., adventure, saveFile=path)`.
+A wild battle: make an enemy with `makeEnemy(loadEnemies()["slime"], 2)`, play a `Battle` with the
+loop above, then `adventure.finishBattle(name, battle.result(), enemy, characters)`. Set
+`core.adventure.EXPLORE_ENCOUNTER_CHANCE = 1` to make Explore always find something.
 The real Adventure screen can be built in a plain `tk.Tk()` with an `onChange` that saves to a temp
 path, without going through `ui/app.py` (whose `refreshAll` saves to the real file).
