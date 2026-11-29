@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from core.fight import maxMana
+from core.battle import maxMana
 from core.moves import (BLOCKS, MAX_BLOCKS, MAX_MOVE_NAME_LENGTH, blockPoints, describeBlock, makeBlock, makeMove,
                         moveCost, movePoints, randomMoveName, settingValueLabel)
 from ui import theme

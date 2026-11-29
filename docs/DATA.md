@@ -77,36 +77,50 @@ Blocks run in order. Each block is `{"effect": <block id>, <setting>: <value>, .
 Move points = `max(1, round(sum of block points))`. Mana cost = `BASE_MANA_COST` (15) + points.
 Source of truth for these numbers is `core/moves.py` — check there if they disagree.
 
-## Fight result (`core.fight.simulateFight`)
+## Battle result (`Battle.result()`, also what `core.fight.simulateFight` returns)
 
 ```python
 {
   "fighters": [fighter, fighter],   # snapshot dicts, see below
   "events":   [event, ...],         # one per turn
-  "winner":   0 | 1 | None,         # None = draw
+  "winner":   0 | 1 | None,         # None = draw, or someone ran away
   "knockout": bool,
+  "fled":     0 | 1 | None,         # the side that ran away
+  "hp":       [p0, p1],             # HP left at the end (Adventure keeps this between battles)
+  "mp":       [p0, p1],             # mana left at the end
 }
 ```
 
-Fighter snapshot: `name, maxHP, attack, defense, speed, battleIQ, mana, maxMP, moves, look`.
-(`attack` is the character's `strength`; `maxHP` is `health * HP_PER_HEALTH`.)
+Fighter snapshot: `name, maxHP, attack, defense, speed, battleIQ, mana, maxMP, moves, look, startHP, startMP`.
+(`attack` is the character's `strength`; `maxHP` is `health * HP_PER_HEALTH`. `startHP` is full unless
+the `Battle` was given `startHP`, and is kept between 1 and `maxHP`; `startMP` defaults to 0.)
 
-Event (one turn):
+Event (one turn, returned by `Battle.takeTurn`):
 
 | Key | Meaning |
 |---|---|
 | `attacker` | 0 or 1 — whose turn it was |
-| `kind` | `hit`, `crit`, `dodge`, `move`, `frozen`, `burnedOut` |
+| `kind` | `hit`, `crit`, `dodge`, `move`, `frozen`, `burnedOut`, `defend`, `run`, `runFailed` |
 | `move` | the move dict used, or `None` |
 | `hits` | list of `{damage, blocked, crit, dodged}` |
 | `heal`, `shieldGain`, `burn` | amounts this turn |
 | `applied` | statuses added: `{target, status}` |
 | `ended` | statuses that ran out: `{target, status}` |
 | `damage`, `blocked` | totals over `hits` |
-| `hp`, `mp`, `shield` | `[p0, p1]` after the turn |
+| `hp`, `mp`, `shield`, `defending` | `[p0, p1]` after the turn |
 | `statuses` | `[[status...], [status...]]` after the turn |
 
 A status is a copy of the block that created it, with `turns` counting down.
+Auto fights (`simulateFight`) never produce `defend`, `run` or `runFailed` — the AI doesn't pick them.
+
+Action (from `Battle.availableActions(side)`, passed back to `takeTurn`):
+
+| Key | Meaning |
+|---|---|
+| `kind` | `attack`, `move`, `defend` or `run` (`run` only if the battle `canRun`) |
+| `name` | text for a button, e.g. the move's name |
+| `cost`, `affordable` | mana cost, and whether they'll have that much once their turn starts |
+| `move`, `index` | moves only: the move dict and its index in the fighter's moves |
 
 `ui/fight.py` animates these events; it never changes fight results.
 

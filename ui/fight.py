@@ -2,7 +2,8 @@ import random
 import tkinter as tk
 from tkinter import ttk
 
-from core.fight import simulateFight, statusLabel, describeStatus
+from core.battle import statusLabel, describeStatus
+from core.fight import simulateFight
 from core.leveling import awardFightXP, describeRewards
 from core.moves import BLOCKS, STAT_LABELS, describeMove, moveCost, moveColor, blockColor
 from ui import theme
@@ -67,8 +68,8 @@ class FightWindow:
         self.poses = ["stand", "stand"]  # stand, punch, hit, down, win
         self.flash = [False, False]
         self.lift = [0, 0]               # how high off the ground (for dodging)
-        self.shownHP = [self.fighters[0]['maxHP'], self.fighters[1]['maxHP']]
-        self.shownMP = [0, 0]
+        self.shownHP = [fighter['startHP'] for fighter in self.fighters]
+        self.shownMP = [fighter['startMP'] for fighter in self.fighters]
         self.shownShield = [0, 0]
         self.shownStatuses = [[], []]    # burns, freezes, buffs and debuffs shown under each fighter
 
@@ -207,6 +208,12 @@ class FightWindow:
             sentences.append(f"{attacker} is knocked out!")
         elif event['kind'] == 'frozen':
             sentences.append(f"{attacker} is frozen and can't move!")
+        elif event['kind'] == 'defend':
+            sentences.append(f"{attacker} braces for the next attack")
+        elif event['kind'] == 'run':
+            sentences.append(f"{attacker} runs away!")
+        elif event['kind'] == 'runFailed':
+            sentences.append(f"{attacker} tries to run but can't get away!")
         elif event['kind'] == 'dodge':
             sentences.append(f"{attacker} attacks but {defender} dodges!")
         elif move is None:

@@ -3,7 +3,7 @@ import random
 # A special move is a name plus a list of effect blocks that happen in order:
 #   {"name": "Fire Punch", "blocks": [{"effect": "damage", "power": 6}, {"effect": "burn", "power": 2, "turns": 3}]}
 # This file only says what each block is, what it costs and how to describe it.
-# How a block plays out is up to each fight system (core/fight.py is the turn-based one).
+# How a block plays out is up to each fight system (core/battle.py is the turn-based one).
 #
 # To add a new block, add one entry to BLOCKS with addBlock(). Then teach the fight
 # systems what it does. Fights skip blocks they don't know yet. The Move Creator

@@ -13,9 +13,10 @@ Run it: `python3 FightingGame.py` (Python 3, standard library only).
 
 ## Layout in one breath
 
-`core/` is game rules with **no Tkinter** (character, moves, fight, leveling, players, save).
+`core/` is game rules with **no Tkinter** (character, moves, battle, fight, leveling, players, save).
 `ui/` is windows and screens that use `core/`. `ui/app.py` holds the global state and saves via
-`refreshAll()`. Fights are simulated up front in `core/fight.py` and replayed as animation in `ui/fight.py`.
+`refreshAll()`. Battle rules run one turn at a time in `core/battle.py`; Characters-screen fights are
+simulated up front with it in `core/fight.py` and replayed as animation in `ui/fight.py`.
 
 ## Rules
 

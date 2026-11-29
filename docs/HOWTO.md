@@ -7,9 +7,10 @@ Checklists of every place that has to change. After any of these, update the doc
 
 1. `core/moves.py`: add one `addBlock(id, name, color, settings, points, describe)` call.
    Use `numberSetting(low, high)` or `choiceSetting(choices, labels)` for settings.
-2. `core/fight.py`: write a `doX(i, block, event)` function inside `simulateFight`, add it to
-   `blockActions`, and if it isn't always useful add a rule in `blockIsUseful`. If it's a status,
-   handle it in `startTurn`, `stat()`, `statusLabel` and `describeStatus`.
+2. `core/battle.py`: write a `doX(battle, i, block, event)` function, add it to `BLOCK_ACTIONS`,
+   and if it isn't always useful add a rule in `Battle.blockIsUseful`. If it's a status, handle it
+   in `Battle.startTurn`, `Battle.turnPreview` (if it changes HP or skips the turn), `Battle.stat`,
+   `statusLabel` and `describeStatus`.
 3. `ui/fight.py`: show it in `playEvent` / `logEvent` (fights skip unknown blocks, so this is
    needed for it to look right, not to work).
 4. Nothing to do in the Move Creator — it builds itself from `BLOCKS`.
@@ -43,7 +44,7 @@ Append it to the list in `core/character.py` and draw it in `ui/drawing.py`. Add
 Touches a lot: `Character.__init__`/`stats`/`train`/`powerLevel`/`displayStats`/`toDict`/`fromDict`,
 `STAT_NAMES`, `ATTRIBUTE_CHOICES`, `attributeNames` (`core/character.py`); a save upgrade
 (`core/save.py`, plus the stat list in `upgradeToVersion4` if relevant); the fighter snapshot and any
-use in `core/fight.py`; `STATS` in `ui/app.py`; `STAT_COLORS` in `ui/theme.py`.
+use in `core/battle.py` (`battleFighter`, `Battle.stat`); `STATS` in `ui/app.py`; `STAT_COLORS` in `ui/theme.py`.
 
 ## Build a real game mode (Adventure / PvP / Campaign)
 
@@ -53,9 +54,27 @@ when `self.frame` is destroyed. Game logic for the mode goes in a new `core/<mod
 Tk imports. If it needs the roster, pass `characters` / `players` in from `ui/app.py`
 (`showMode` currently passes only `parent` and `onBack`) and call back into `app` to save.
 
+For player-controlled battles (Adventure), drive a `core.battle.Battle` yourself:
+
+```python
+battle = Battle(hero, enemy, startHP=[heroHP, None], maxTurns=None)
+while not battle.isOver():
+    side = battle.whoseTurn()
+    if side == 0:
+        actions = battle.availableActions(0)   # [] means frozen/burned out: pass None
+        action = playerPicks(actions) if actions else None
+    else:
+        action = battle.chooseAction(1)
+    event = battle.takeTurn(side, action)      # same event shape ui/fight.py plays
+heroHP = battle.result()["hp"][0]
+```
+
+To add a new action kind: list it in `Battle.availableActions`, do it in `Battle.doAction` with a
+new event `kind`, and log it in `ui/fight.py` `logEvent`.
+
 ## Tune balance
 
-- Fight numbers: constants at the top of `core/fight.py`.
+- Fight/battle numbers: constants at the top of `core/battle.py`.
 - XP, levels, budget, slots: constants at the top of `core/leveling.py`.
 - Block costs and limits: `addBlock` calls and constants in `core/moves.py`.
 

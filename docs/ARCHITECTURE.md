@@ -15,9 +15,9 @@ FightingGame.py ──► ui/app.py  (main window, screens, global game state)
         ▼              ▼                               ▼
    ui/ windows     ui/ screens                    core/ (game rules, no Tk)
    fight.py        menu.py                        character.py  moves.py
-   customize.py    adventure.py / pvp.py /        fight.py      leveling.py
-   movecreator.py  campaign.py → comingsoon.py    players.py    save.py
-   players.py
+   customize.py    adventure.py / pvp.py /        battle.py     fight.py
+   movecreator.py  campaign.py → comingsoon.py    leveling.py   players.py
+   players.py                                     save.py
         │
         ▼
    ui/theme.py ──► ui/drawing.py   (colors, fonts, widget helpers, fighter art)
@@ -39,13 +39,14 @@ FightingGame.py ──► ui/app.py  (main window, screens, global game state)
 |---|---|---|
 | `character.py` | The `Character` class, its look (appearance) options, presets, training, XP/level-ups, saving moves onto a fighter, `toDict`/`fromDict` | `Character`, `PLAIN_LOOK`, `randomLook`, `randomColors`, `PRESETS`, `applyPreset`, `STAT_NAMES`, `UNASSIGNED`, `ATTRIBUTE_CHOICES`, `cleanAttribute` |
 | `moves.py` | The **block registry**: what each effect block is, its settings, point cost and description. Building, validating and describing moves. Converting pre-block moves. Random move names | `BLOCKS`, `addBlock`, `makeBlock`, `makeMove`, `movePoints`, `moveCost`, `describeMove`, `moveProblem`, `convertOldMove`, `randomMoveName`, `MAX_BLOCKS`, `BASE_MANA_COST` |
-| `fight.py` | The turn-based fight simulation. Works out the **whole fight up front** and returns a list of events | `simulateFight`, `maxMana`, `manaGain`, `dodgeChance`, `critChance`, `statusLabel`, `describeStatus`, tuning constants at the top |
+| `battle.py` | **The battle rules**, one turn at a time. A `Battle` holds HP, mana, shields, statuses and defending for both sides; each turn the side whose turn it is acts with an action chosen from outside (player or AI). Also what each block does (`BLOCK_ACTIONS`) and all battle tuning numbers | `Battle` (`whoseTurn`, `availableActions`, `takeTurn`, `chooseAction`, `isOver`, `winner`, `result`), `BLOCK_ACTIONS`, `maxMana`, `manaGain`, `dodgeChance`, `critChance`, `runChance`, `statusLabel`, `describeStatus`, `HP_PER_HEALTH`, constants at the top |
+| `fight.py` | The auto fight for the Characters screen: runs a `Battle` with the AI on both sides and returns the **whole fight up front** | `simulateFight` |
 | `leveling.py` | All level/XP math and tuning numbers. Only `awardFightXP` changes fighters | `xpToNextLevel`, `moveBudget`, `moveSlots`, `nextSlotLevel`, `fightXP`, `awardFightXP`, `describeRewards`, `startingLevel` |
 | `players.py` | Player (owner) list: add / rename / remove, name validation | `addPlayer`, `renamePlayer`, `removePlayer`, `ownerChoices`, `fighterCount` |
 | `save.py` | JSON save/load, versioned upgrades of old saves, broken-save handling | `SAVE_FILE`, `SAVE_VERSION`, `UPGRADES`, `saveGame`, `loadGame`, `SaveFileError` |
 
 Import graph inside core: `moves` ← `leveling` (none) ← `character` (imports `moves`, `leveling`)
-← `players`, `save`. `fight` imports only `moves`.
+← `players`, `save`. `battle` imports only `moves`; `fight` imports only `battle`.
 
 ### How the systems connect
 
@@ -59,11 +60,18 @@ Import graph inside core: `moves` ← `leveling` (none) ← `character` (imports
 - **Special moves** are a name plus an ordered list of effect blocks (see `core/moves.py`).
   `Character.moveProblem` / `saveMove` enforce name, block count, budget, free slot and unique name.
   Old fighters may be over budget or over slot count — they keep those moves.
-- **Fights**: `simulateFight(c1, c2)` copies both fighters into plain dicts, then loops turns until
-  a KO or `MAX_ROUNDS`. Speed decides who acts each turn. Each turn: statuses tick (burn damage,
-  freeze), mana regenerates, maybe a special move is used (`chooseMove`, `MOVE_CHANCE`), otherwise
-  a basic attack. Battle IQ drives dodge and crit chance; defense softens damage; shields absorb.
-  Each block effect maps to a function in `blockActions`. **Unknown blocks are skipped.**
+- **Battles** (`core/battle.py`): `Battle(c1, c2, startHP, startMP, maxTurns, canRun)` copies both
+  fighters into plain dicts (it never changes the `Character`), optionally starting with less than
+  full HP. `whoseTurn()` picks who acts next (speed-weighted, one side per turn). That side picks
+  from `availableActions(side)` — attack, each special move (with `affordable`), defend, run — and
+  `takeTurn(side, action)` plays it: statuses tick (burn damage, freeze), mana regenerates, then the
+  action happens, and an event comes back. Frozen/burned-out fighters get no actions and pass
+  `None`. Battle IQ drives dodge and crit chance; defense softens damage; shields absorb; defending
+  halves hits until your next turn; running ends the battle with no winner. Each block effect maps
+  to a function in `BLOCK_ACTIONS`. **Unknown blocks are skipped.** `chooseAction(side)` is the AI:
+  a useful affordable move `MOVE_CHANCE` of the time, otherwise a basic attack (never defends or runs).
+- **Auto fights**: `simulateFight(c1, c2)` (`core/fight.py`) is a `Battle` with `chooseAction` on
+  both sides, played to the end up front for `ui/fight.py` to animate.
 - **Rewards**: after a fight `awardFightXP` gives win/draw/loss XP (+ upset bonus) to both fighters.
 
 ## ui/ — windows and screens
@@ -73,7 +81,7 @@ Import graph inside core: `moves` ← `leveling` (none) ← `character` (imports
 | `app.py` | Builds the root window, holds the **global state** (`characters`, `players`, `history`, `selectedName`), swaps screens (`showScreen`, `showMenu`, `showMode`), and builds the big **Characters screen** (roster, fighter card, fight panel, train-everyone, history). |
 | `menu.py` | `MainMenu`: title, two top fighters on a stage, mode buttons. |
 | `comingsoon.py` | `ComingSoonScreen`: placeholder used by modes not built yet. |
-| `adventure.py`, `pvp.py`, `campaign.py` | Game-mode screens. Currently all `ComingSoonScreen` subclasses. |
+| `adventure.py`, `pvp.py`, `campaign.py` | Game-mode screens. Currently all `ComingSoonScreen` subclasses. Adventure is meant to drive a `core.battle.Battle` turn by turn. |
 | `fight.py` | `FightWindow` (Toplevel): runs `simulateFight`, then **plays the events back** as an animation driven by a generator (`playFight` yields millisecond delays, `step` schedules the next frame). Records the result and awards XP when finished, skipped or closed. |
 | `customize.py` | `CustomizeWindow` (Toplevel): edit a fighter's look with tabs of picture tiles and color swatches, presets, randomize, undo/redo. Layout is driven by the `TABS` table. |
 | `movecreator.py` | `MoveCreatorWindow` (Toplevel): build/edit a special move from blocks. **Built entirely from `core.moves.BLOCKS`**, so new blocks appear automatically. |
@@ -115,7 +123,7 @@ the menu.
 - Python 3, standard library only (Tkinter). No external packages.
 - `camelCase` for functions, variables and dict keys; `UPPER_CASE` for constants; `PascalCase` classes.
 - Comments are short, plain-English, and sit above the thing they describe.
-- Tuning numbers live as constants at the top of their file (`core/fight.py`, `core/leveling.py`,
+- Tuning numbers live as constants at the top of their file (`core/battle.py`, `core/leveling.py`,
   `core/moves.py`).
 - Validation functions return a problem string or `None` (`moveProblem`), or raise `ValueError`
   with a message that can be shown to the player as-is.
