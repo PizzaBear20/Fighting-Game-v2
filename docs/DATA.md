@@ -141,19 +141,27 @@ List of two `{name, xp, levelsGained, level}` dicts, one per fighter.
   "start": [6, 3],
   "legend": "just a note for people editing the file; the game ignores it",
   "rows": ["^^^^ff........~~", "..."],
-  "encounters": {
-    "grass": {"slime": 10, "hopper": 8},
-    "forest": {"wolf": 8, "guardian": 1}
-  }
+  "npcs": [
+    {"id": "fieldSlime", "enemy": "slime", "level": 1, "at": [8, 3]},
+    {"id": "dojoBandit", "enemy": "bandit", "level": 4, "at": [12, 4], "name": "Dojo Bandit"}
+  ]
 }
 ```
 
 The file name (without `.json`) is the area's id, which is what the save stores. `rows` are all the
 same length; each letter is a tile from `TILES` in `core/adventure.py`. `start` is `[x, y]` (column,
-row, from the top-left) and must be a tile you can stand on. `encounters` (optional) is
-`{tile type: {enemy id: weight}}`: which wild enemies live on which kind of tile, and how likely each
-is (a weight of 10 is ten times as likely as 1). Tile types without an entry have no encounters.
-Enemy ids that aren't in `data/enemies.json` are skipped.
+row, from the top-left) and must be a tile you can stand on. `npcs` (optional) are the enemies
+standing on the map:
+
+| Key | Meaning |
+|---|---|
+| `id` | different for every NPC in the file; fighters' `beaten` lists remember NPCs by it, so don't rename it once people have played |
+| `enemy` | an enemy id from `data/enemies.json`. Unknown ids are left off the map |
+| `at` | `[x, y]`, a tile you can stand on that isn't a town, the start tile or another NPC's tile |
+| `level` | optional; the level it fights at (default: the bottom of the enemy's `levels`) |
+| `name` | optional; what it's called instead of the enemy's name |
+
+An old `encounters` key (random wild enemies) is ignored.
 
 | Letter | Tile | Move cost | Notes |
 |---|---|---|---|
@@ -164,8 +172,9 @@ Enemy ids that aren't in `data/enemies.json` are skipped.
 | `T` | town | 1 | resting heals fully |
 | `D` | dojo | 1 | training gives `DOJO_TRAINING_SESSIONS` sessions + `DOJO_BONUS_XP` |
 
-`loadArea` returns `{id, name, description, width, height, tiles, start, encounters}` with
-`tiles[y][x]` a tile type and `start` an `(x, y)` tuple.
+`loadArea` returns `{id, name, description, width, height, tiles, start, npcs}` with
+`tiles[y][x]` a tile type, `start` an `(x, y)` tuple and each NPC `{id, enemy, level, name, x, y}`
+(`level` and `name` are `None` when the file leaves them out).
 
 ## Enemy file (`data/enemies.json`)
 
@@ -185,15 +194,14 @@ Enemy ids that aren't in `data/enemies.json` are skipped.
 }
 ```
 
-The key (`slime`) is the enemy's id, which area `encounters` use. `stats` are at the lowest level in
+The key (`slime`) is the enemy's id, which area `npcs` use. `stats` are at the lowest level in
 `levels`; stats left out are 1. `look` uses the Look dict keys (parts left out are plain). `moves`
 are special moves in the usual shape (blocks are checked with `makeBlock`). `rare` only changes the
-"A rare ... appears!" text. `loadEnemies` returns `{id: {id, name, rare, levels, stats, look, moves}}`.
+"A RARE ...!" text when the fight starts. `loadEnemies` returns `{id: {id, name, rare, levels, stats, look, moves}}`.
 
 At a level, every stat is its base value + `(level − lowest level) × STATS_PER_LEVEL` (rounded down).
-An enemy's level is a random one from its range + `(fighter level − 1) × LEVEL_SCALING` (rounded down),
-at most `MAX_LEVELS_ABOVE_RANGE` above the top of the range. `makeEnemy` returns a `Character` (with
-`level` set) that only exists for one battle.
+An NPC's level comes from the area file, so `levels` only gives its default level. `makeEnemy`
+returns a `Character` (with `level` set) that only exists for one battle.
 
 ## Adventure (`core/adventure.py`)
 
@@ -211,17 +219,22 @@ Member (one fighter on the adventure):
 | `hp` | adventure HP, kept between turns and battles (max is `health * HP_PER_HEALTH`, same as in a battle) |
 | `mp` | adventure mana, kept between battles (max is `maxMana(mana)`); starts at 0 |
 | `ap` | action points left this turn (0 when it isn't their player's turn) |
+| `beaten` | the NPCs this fighter has beaten, as `"<area id>/<npc id>"`; starts empty |
 
 Action (from `availableActions(name, characters)`): `{kind, name, cost, problem}` — `problem` is
 `None` if it can be done now, otherwise text to show.
 
-Event (from `move` and `doAction`): `{kind, name, text, cost, ...}`. `kind` is `move`, `rest`,
-`train` or `explore`; `rest` adds `heal`, `train` adds `levelsGained`. `text` is also added to the log.
-A `move` or `explore` that ran into a wild enemy also has `battle`: `{enemy, rare, text}` where
-`enemy` is a `Character` from `makeEnemy`.
+Event (from `move` and `doAction`): `{kind, name, text, cost, ...}`. `kind` is `move`, `rest` or
+`train`; `rest` adds `heal`, `train` adds `levelsGained`. `text` is also added to the log.
 
-Battle event (from `finishBattle(name, result, enemy, characters)`): `{kind: "battle", name, text,
-outcome, xp, levelsGained}` with `outcome` `won`, `lost` or `draw`.
+NPC fight event (from `fightNPC(name, npcId)`): `{kind: "npcFight", name, text, cost, battle}` where
+`battle` is `{npc, enemy, rare, rematch}`: `npc` is the NPC's id, `enemy` a `Character` from
+`makeEnemy` (named and levelled for the NPC), and `rematch` is `True` if this fighter has beaten it
+before. Any event with `battle` makes the screen play the fight.
+
+Battle event (from `finishBattle(name, result, battle, characters)`, `battle` being the one above):
+`{kind: "battle", name, text, outcome, xp, levelsGained, rematch}` with `outcome` `won`, `lost` or
+`draw`.
 
 Duel events (all have `kind, name, text`, and the text is logged):
 
@@ -235,11 +248,11 @@ Duel events (all have `kind, name, text`, and the text is logged):
 `result` for `finishDuel` is `Battle.result()` with the challenger on side 0. `history` is the fight
 history line, like `"Zed has won the fight against Rex by knockout (Adventure duel)"`.
 
-## Save file (`save_data.json`, version 6)
+## Save file (`save_data.json`, version 7)
 
 ```json
 {
-  "version": 6,
+  "version": 7,
   "players": ["Alice", "Bob"],
   "characters": [ <Character.toDict()>, ... ],
   "history": ["Zed has won the fight against Bob by knockout", ...],
@@ -261,3 +274,4 @@ Version history (each has an upgrade step in `core/save.py`):
 | 4 | Added `level`, `xp`, `statPoints` (`startingLevel` from power). |
 | 5 | Added `adventure` (`null` for older saves). |
 | 6 | Added `mp` to adventure members (0 for older saves). A battle in progress is never saved. |
+| 7 | Random wild battles became NPCs: added `beaten` to adventure members (empty for older saves). |

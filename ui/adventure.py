@@ -2,8 +2,8 @@ import random
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from core.adventure import Adventure, ACTION_POINTS, CHALLENGE_COST, MAX_TEAM_SIZE, REFUSE_XP, TILES, listAreas, \
-    loadArea, maxHP
+from core.adventure import Adventure, ACTION_POINTS, CHALLENGE_COST, MAX_TEAM_SIZE, NPC_FIGHT_COST, REFUSE_XP, \
+    TILES, listAreas, loadArea, maxHP
 from core.battle import maxMana
 from core.enemies import loadEnemies
 from ui import theme
@@ -13,8 +13,8 @@ from ui.drawing import darker, lighter, drawFighter
 
 # Adventure mode: a hot-seat map. With no adventure going on it shows the setup (pick an area and
 # up to MAX_TEAM_SIZE fighters per player). Otherwise it shows the map, the teams and a log.
-# Meeting a wild enemy opens a BattleWindow (ui/battle.py) on top, and a duel between two players'
-# fighters opens a DuelWindow.
+# Enemy NPCs stand on the map; fighting one opens a BattleWindow (ui/battle.py) on top, and a duel
+# between two players' fighters opens a DuelWindow.
 # The rules are all in core/adventure.py; this screen only draws them and passes clicks along
 class AdventureScreen:
     TILE = 48               # size of a map tile in pixels
@@ -36,6 +36,8 @@ class AdventureScreen:
     }
     MOVE_COLOR = "#7dff8a"
     RIVAL_COLOR = theme.RED
+    NPC_COLOR = "#ff9f43"        # NPCs the selected fighter still has to beat
+    BEATEN_COLOR = "#9aa0b4"     # NPCs they've already beaten
     SELECT_COLOR = theme.GOLD
     HP_COLOR = theme.GREEN
     LOW_HP_COLOR = theme.RED
@@ -84,8 +86,8 @@ class AdventureScreen:
         box, body = theme.panel(self.content)
         box.grid(row=0, column=0, padx=16, pady=16)
         theme.label(body, "ADVENTURE", font=theme.TITLE_FONT).pack(padx=40, pady=(16, 4))
-        theme.label(body, "Take turns on one computer. Walk the map, train at dojos, rest in towns, "
-                          "battle the wild enemies in the grass and forests, and challenge each other's fighters to duels.",
+        theme.label(body, "Take turns on one computer. Walk the map and beat the enemies waiting around it, "
+                          "train at dojos, rest in towns, and challenge each other's fighters to duels.",
                     fg=theme.MUTED, wraplength=520, justify="center").pack(padx=30)
 
         # the areas that load. Broken area files are listed so they can be fixed
@@ -108,11 +110,11 @@ class AdventureScreen:
         if self.areas:
             self.areaChoice.current(0)
             self.showAreaDescription()
-        # without a working enemies file there are no wild battles, so say why
+        # without a working enemies file there are no NPCs to fight, so say why
         try:
             loadEnemies()
         except ValueError as error:
-            broken.append(f"{error}, so there won't be any wild enemies")
+            broken.append(f"{error}, so there won't be any enemies on the map")
         for problem in broken:
             theme.label(body, "⚠ " + problem, fg=theme.RED, font=theme.SMALL_FONT).pack()
 
@@ -267,6 +269,7 @@ class AdventureScreen:
         self.dayLabel.config(text=f"Day {adventure.day}  ·  {adventure.area['name']}")
         self.turnLabel.config(text=f"▶ {player}'s turn", fg=self.playerColor(player))
         self.drawMarks()
+        self.drawNPCs()
         self.drawFighters()
         self.drawTeams()
         self.updateFighterPanel()
@@ -353,8 +356,35 @@ class AdventureScreen:
                                         tags="marks")
                 canvas.create_text(right - 5, bottom - 4, text="⚔", anchor="se", fill=self.RIVAL_COLOR,
                                    font=(theme.FONT, 11, "bold"), tags="marks")
+            # NPCs close enough to fight
+            for npc in self.adventure.npcsInReach(self.selected):
+                left, top, right, bottom = self.tileBox(npc["x"], npc["y"])
+                canvas.create_rectangle(left + 3, top + 3, right - 3, bottom - 3, outline=self.NPC_COLOR, width=2,
+                                        tags="marks")
+                canvas.create_text(right - 5, bottom - 4, text="⚔", anchor="se", fill=self.NPC_COLOR,
+                                   font=(theme.FONT, 11, "bold"), tags="marks")
         left, top, right, bottom = self.tileBox(member["x"], member["y"])
         canvas.create_rectangle(left + 1, top + 1, right - 1, bottom - 1, outline=self.SELECT_COLOR, width=3, tags="marks")
+
+    # NPCs standing on their tiles, with their level. The ring is orange if the selected fighter
+    # still has to beat them, and grey with a tick if they already have
+    def drawNPCs(self):
+        canvas = self.mapCanvas
+        canvas.delete("npcs")
+        adventure = self.adventure
+        for npc in sorted(adventure.npcs(), key=lambda npc: (npc["y"], npc["x"])):
+            left, top, right, bottom = self.tileBox(npc["x"], npc["y"])
+            beaten = self.selected is not None and adventure.hasBeaten(self.selected, npc)
+            color = self.BEATEN_COLOR if beaten else self.NPC_COLOR
+            fx, ground = left + self.TILE / 2, bottom - 5
+            canvas.create_oval(fx - 13, ground - 4, fx + 13, ground + 3, fill=darker(color, 0.4), outline=color,
+                               tags="npcs")
+            drawFighter(canvas, fx, ground, adventure.npcEnemy(npc)["look"], -1, scale=0.3, tag="npcs", shadow="")
+            canvas.create_text(left + 4, top + 3, text=f"Lv{adventure.npcLevel(npc)}", anchor="nw", fill=color,
+                               font=(theme.FONT, 9, "bold"), tags="npcs")
+            if beaten:
+                canvas.create_text(right - 4, top + 3, text="✓", anchor="ne", fill=theme.GREEN,
+                                   font=(theme.FONT, 11, "bold"), tags="npcs")
 
     # Fighters standing on their tiles. Up to 3 fit on a tile; past that the rest show as "+2"
     def drawFighters(self):
@@ -474,6 +504,7 @@ class AdventureScreen:
         self.fighterInfo.config(text=f"Lv {character.level}  ·  HP {adventure.hp(name, self.characters)}/{maxHP(character)}"
                                      f"  ·  MP {adventure.mp(name, self.characters)}/{maxMana(character.mana)}"
                                      f"  ·  {member['ap']}/{ACTION_POINTS} AP\n"
+                                     f"Enemies beaten: {adventure.beatenCount(name)}/{len(adventure.npcs())}\n"
                                      f"On: {self.tileText(adventure.tileUnder(member))}")
         problems = []
         for action in adventure.availableActions(member["name"], self.characters):
@@ -483,8 +514,20 @@ class AdventureScreen:
             if action["problem"]:
                 button.state(["disabled"])
                 problems.append(action["problem"])
-        # a Challenge button for each rival close enough, on this player's turn
+        # a Fight button for each NPC and a Challenge button for each rival close enough, on this
+        # player's turn
         if member["player"] == adventure.currentPlayer():
+            for npc in adventure.npcsInReach(name):
+                label = "Rematch" if adventure.hasBeaten(name, npc) else "⚔ Fight"
+                button = ttk.Button(self.challengeRow, style="Fight.TButton",
+                                    text=f"{label} {adventure.npcName(npc)} (Lv {adventure.npcLevel(npc)}, "
+                                         f"{NPC_FIGHT_COST} AP)",
+                                    command=lambda npcId=npc["id"]: self.onFightClick(npcId))
+                button.pack(anchor="w", pady=(6, 0))
+                problem = adventure.npcProblem(name, npc["id"])
+                if problem:
+                    button.state(["disabled"])
+                    problems.append(problem)
             for target in adventure.challengeTargets(name):
                 button = ttk.Button(self.challengeRow, text=f"⚔ Challenge {target} ({CHALLENGE_COST} AP)",
                                     style="Fight.TButton", command=lambda target=target: self.onChallengeClick(target))
@@ -503,6 +546,8 @@ class AdventureScreen:
             hint = turnProblem + ". Pick another fighter or End Turn."
         else:
             hint = "Click a green tile to move there."
+            if adventure.npcsInReach(name):
+                hint += " An enemy is in reach: fight it!"
             if adventure.challengeTargets(name):
                 hint += " A rival is in reach: challenge them!"
             # the turn problems are already in the hint, so only list the action's own problems
@@ -544,6 +589,15 @@ class AdventureScreen:
         if self.selected and spot in adventure.moveChoices(self.selected):
             self.handleEvent(adventure.move(self.selected, *spot, self.characters))
             return
+        # clicking an NPC in reach fights it; otherwise it says who it is and why not
+        npc = adventure.npcAt(*spot)
+        if npc is not None:
+            problem = adventure.npcProblem(self.selected, npc["id"]) if self.selected else None
+            if self.selected and problem is None:
+                self.onFightClick(npc["id"])
+            else:
+                self.hint.config(text=self.npcText(npc) + (f"\n{problem}." if problem else ""))
+            return
         here = adventure.membersAt(*spot)
         if here:
             current = adventure.currentPlayer()
@@ -568,15 +622,25 @@ class AdventureScreen:
         here = [member["name"] for member in self.adventure.membersAt(*spot)]
         if here:
             text += "   Here: " + ", ".join(here)
+        npc = self.adventure.npcAt(*spot)
+        if npc is not None:
+            text += "   " + self.npcText(npc)
         self.tileInfo.config(text=text)
 
-    # "Grass — Open fields." plus a warning if wild enemies live on that kind of tile here
+    # "Grass — Open fields."
     def tileText(self, tileType):
         tile = TILES[tileType]
-        text = f"{tile['name']} — {tile['about']}"
-        if self.adventure.hasEncounters(tileType):
-            text += " Wild enemies live here."
-        return text
+        return f"{tile['name']} — {tile['about']}"
+
+    # Who an NPC is, and whether the selected fighter has beaten it yet
+    def npcText(self, npc):
+        adventure = self.adventure
+        text = f"{adventure.npcName(npc)} (Lv {adventure.npcLevel(npc)})"
+        if self.selected is None:
+            return text
+        if adventure.hasBeaten(self.selected, npc):
+            return text + f": {self.selected} has beaten it. Fight it again for practice."
+        return text + f": {self.selected} still has to beat it."
 
     def onTeamClick(self, event):
         for top, bottom, name in self.teamRows:
@@ -588,6 +652,14 @@ class AdventureScreen:
     def onActionClick(self, kind):
         try:
             event = self.adventure.doAction(self.selected, kind, self.characters)
+        except ValueError as error:
+            self.hint.config(text=str(error))
+            return
+        self.handleEvent(event)
+
+    def onFightClick(self, npcId):
+        try:
+            event = self.adventure.fightNPC(self.selected, npcId)
         except ValueError as error:
             self.hint.config(text=str(error))
             return
@@ -620,7 +692,7 @@ class AdventureScreen:
             parent=self.frame)
         self.handleEvent(adventure.answerChallenge(accept, self.characters))
 
-    # After every move or action: save, then redraw. If the fighter met a wild enemy, the battle
+    # After every move or action: save, then redraw. If the fighter took on an NPC, the battle
     # starts; if a challenge was accepted, the duel does
     def handleEvent(self, event):
         self.onChange(self.adventure)
@@ -631,20 +703,22 @@ class AdventureScreen:
             self.startDuel(event["duel"]["challenger"], event["duel"]["target"])
 
     # Opens the battle with the fighter's adventure HP and mana. When it ends, finishBattle puts
-    # what they have left back on the adventure, gives XP or sends them back to town, and saves
+    # what they have left back on the adventure (unless it was a rematch), gives XP or sends them
+    # back to town, and saves
     def startBattle(self, name, battle):
         enemy = battle["enemy"]
         adventure = self.adventure
 
         def onBattleFinished(result):
-            event = adventure.finishBattle(name, result, enemy, self.characters)
+            event = adventure.finishBattle(name, result, battle, self.characters)
             self.onChange(adventure)
             if self.frame.winfo_exists():
                 self.redraw()
             return event
 
         BattleWindow(self.frame, self.characters[name], enemy, adventure.hp(name, self.characters),
-                     adventure.mp(name, self.characters), onBattleFinished, rare=battle["rare"])
+                     adventure.mp(name, self.characters), onBattleFinished, rare=battle["rare"],
+                     rematch=battle["rematch"])
 
     # Opens the duel with both fighters' adventure HP and mana. When it ends, finishDuel puts what
     # they have left back, gives the winner XP and sends the loser to town; the fight goes into the

@@ -1,19 +1,19 @@
 # Adventure mode: a hot-seat map game. Each player brings up to MAX_TEAM_SIZE of their fighters
 # onto a map of tiles. Players take turns; on your turn each of your fighters gets action points
-# to move, train, rest or explore. A day passes once everyone has had a turn. Walking through
-# grass or forest (or exploring there) can run into a wild enemy, and the screen then plays the
-# battle. Fighters keep their HP and mana between turns and between battles. Every number for
-# Adventure is at the top of this file.
+# to move, train or rest. A day passes once everyone has had a turn. Enemy NPCs stand at fixed
+# spots on the map: walk next to one to fight it, and the screen then plays the fight. Every
+# fighter has to beat each NPC for themselves; after that they can rematch it for practice.
+# Fighters keep their HP and mana between turns and between fights. Every number for Adventure
+# is at the top of this file.
 #
 # Maps ("areas") are JSON files in data/areas. Adding an area is just adding a file there.
-# Wild enemies are in data/enemies.json (see core/enemies.py); each area says which live where.
+# Enemies are in data/enemies.json (see core/enemies.py); each area says which NPCs stand where.
 import json
 import os
-import random
 
 from core.battle import HP_PER_HEALTH, maxMana
 from core.character import UNASSIGNED
-from core.enemies import enemyLevel, loadEnemies, makeEnemy, pickEnemy
+from core.enemies import loadEnemies, makeEnemy
 from core.leveling import fightXP
 
 # ---------- settings ----------
@@ -27,13 +27,17 @@ ACTION_POINTS = 3
 # What each action costs in action points (moving costs the tile's moveCost below)
 REST_COST = 1
 TRAIN_COST = 2
-EXPLORE_COST = 1
 
-# Chance of meeting a wild enemy when stepping onto a tile that has them, and when exploring one
-MOVE_ENCOUNTER_CHANCE = 0.15
-EXPLORE_ENCOUNTER_CHANCE = 0.6
+# Fighting an NPC costs this many action points. You have to be next to it (this many tiles away
+# at most); nobody can stand on an NPC's tile
+NPC_FIGHT_COST = 1
+NPC_RANGE = 1
 
-# A fighter knocked out by a wild enemy wakes up in the nearest town with this much of their max HP
+# Beating an NPC again gives this share of the usual XP. A rematch is practice: it never changes
+# the fighter's HP or mana, and losing one does nothing
+REMATCH_XP = 0.25
+
+# A fighter beaten in a real fight wakes up in the nearest town with this much of their max HP
 KNOCKOUT_HP = 0.1
 
 # Resting heals this much of a fighter's max HP. Resting in a town heals them fully
@@ -87,8 +91,9 @@ def listAreas(areasDir=AREAS_DIR):
     return sorted(fileName[:-5] for fileName in os.listdir(areasDir) if fileName.endswith(".json"))
 
 # Reads data/areas/<areaId>.json and returns {id, name, description, width, height, tiles, start,
-# encounters}. tiles[y][x] is a tile type from TILES and start is (x, y). encounters is
-# {tile type: {enemy id: weight}} for the tiles wild enemies live on. Raises ValueError if the file is wrong
+# npcs}. tiles[y][x] is a tile type from TILES and start is (x, y). npcs is a list of
+# {id, enemy, level, name, x, y} (level and name are None when the file leaves them out).
+# Raises ValueError if the file is wrong
 def loadArea(areaId, areasDir=AREAS_DIR):
     path = os.path.join(areasDir, areaId + ".json")
     try:
@@ -127,19 +132,46 @@ def loadArea(areaId, areasDir=AREAS_DIR):
     if not inArea(area, *area["start"]) or TILES[tileAt(area, *area["start"])]["moveCost"] is None:
         raise ValueError(f"area '{areaId}' starts on a tile you can't stand on")
 
-    # which wild enemies live on which tiles. Enemy ids that aren't in data/enemies.json are
-    # skipped when an encounter is rolled, so a typo there can't break the map
-    encounters = data.get("encounters", {})
-    if not isinstance(encounters, dict):
-        raise ValueError(f"area '{areaId}' encounters should be like {{\"grass\": {{\"slime\": 10}}}}")
-    area["encounters"] = {}
-    for tileType, table in encounters.items():
-        if tileType not in TILES:
-            raise ValueError(f"area '{areaId}' has encounters on an unknown tile '{tileType}'")
-        if not isinstance(table, dict) or not all(isinstance(weight, int) and weight > 0 for weight in table.values()):
-            raise ValueError(f"area '{areaId}' {tileType} encounters should be enemy ids with whole-number weights")
-        area["encounters"][tileType] = dict(table)
+    area["npcs"] = readNPCs(areaId, area, data.get("npcs", []))
     return area
+
+# Checks an area's NPC list. Enemy ids that aren't in data/enemies.json are only skipped when the
+# adventure is played (Adventure.npcs), so a typo there can't break the map
+def readNPCs(areaId, area, npcsData):
+    if not isinstance(npcsData, list):
+        raise ValueError(f"area '{areaId}' npcs should be a list")
+    npcs = []
+    ids, spots = set(), set()
+    for number, data in enumerate(npcsData, 1):
+        if not isinstance(data, dict):
+            raise ValueError(f"area '{areaId}' NPC {number} should be an object")
+        npcId, enemy = data.get("id"), data.get("enemy")
+        if not isinstance(npcId, str) or not npcId:
+            raise ValueError(f"area '{areaId}' NPC {number} needs an id")
+        if npcId in ids:
+            raise ValueError(f"area '{areaId}' has two NPCs called '{npcId}'")
+        if not isinstance(enemy, str) or not enemy:
+            raise ValueError(f"area '{areaId}' NPC '{npcId}' needs an enemy id from data/enemies.json")
+        at = data.get("at")
+        if not (isinstance(at, list) and len(at) == 2 and all(isinstance(n, int) for n in at)):
+            raise ValueError(f"area '{areaId}' NPC '{npcId}' needs a spot like \"at\": [3, 4]")
+        x, y = at
+        if not inArea(area, x, y) or TILES[tileAt(area, x, y)]["moveCost"] is None:
+            raise ValueError(f"area '{areaId}' NPC '{npcId}' stands on a tile you can't stand on")
+        if tileAt(area, x, y) == "town" or (x, y) == area["start"]:
+            raise ValueError(f"area '{areaId}' NPC '{npcId}' can't stand on a town or the start tile")
+        if (x, y) in spots:
+            raise ValueError(f"area '{areaId}' has two NPCs on the tile {x}, {y}")
+        level = data.get("level")
+        if level is not None and not (isinstance(level, int) and level >= 1):
+            raise ValueError(f"area '{areaId}' NPC '{npcId}' level should be a whole number of at least 1")
+        name = data.get("name")
+        if name is not None and not (isinstance(name, str) and name.strip()):
+            raise ValueError(f"area '{areaId}' NPC '{npcId}' name should be some text")
+        ids.add(npcId)
+        spots.add((x, y))
+        npcs.append({"id": npcId, "enemy": enemy, "level": level, "name": name, "x": x, "y": y})
+    return npcs
 
 def inArea(area, x, y):
     return 0 <= x < area["width"] and 0 <= y < area["height"]
@@ -150,9 +182,10 @@ def tileAt(area, x, y):
 
 # ---------- the adventure ----------
 
-# Each fighter in the adventure is a "member" dict: {name, player, x, y, hp, mp, ap}.
-# name is the Character's name and player their owner. Methods that need the fighters
-# themselves take the game's characters dict (name -> Character)
+# Each fighter in the adventure is a "member" dict: {name, player, x, y, hp, mp, ap, beaten}.
+# name is the Character's name and player their owner. beaten lists the NPCs this fighter has
+# beaten (as npcKey's "area/npc id"). Methods that need the fighters themselves take the game's
+# characters dict (name -> Character)
 class Adventure:
     def __init__(self, area):
         self.area = area
@@ -161,7 +194,8 @@ class Adventure:
         self.turnIndex = 0    # whose turn it is, as an index into turnOrder
         self.day = 1
         self.log = []
-        self.enemies = None   # the wild enemies, loaded the first time someone might meet one
+        self.enemies = None   # data/enemies.json, loaded the first time it's needed
+        self.npcList = None   # the area's NPCs whose enemy exists, worked out once
         # {challenger, target} while a challenge waits for an answer. Never saved: the answer
         # is asked for straight away
         self.challenged = None
@@ -181,7 +215,7 @@ class Adventure:
                     raise ValueError(f"{name} isn't one of {player}'s fighters")
                 x, y = area["start"]
                 adventure.members.append({"name": name, "player": player, "x": x, "y": y,
-                                          "hp": maxHP(characters[name]), "mp": 0, "ap": 0})
+                                          "hp": maxHP(characters[name]), "mp": 0, "ap": 0, "beaten": []})
             adventure.turnOrder.append(player)
         if not adventure.turnOrder:
             raise ValueError("Pick at least one fighter to go on the adventure")
@@ -208,10 +242,6 @@ class Adventure:
 
     def tileUnder(self, member):
         return tileAt(self.area, member["x"], member["y"])
-
-    # Whether wild enemies live on this kind of tile in this area
-    def hasEncounters(self, tileType):
-        return bool(self.area["encounters"].get(tileType))
 
     def addLog(self, text):
         self.log.append(text)
@@ -248,9 +278,10 @@ class Adventure:
 
     # ---------- moving ----------
 
-    # What it costs to step onto the tile, or None if you can't stand there
+    # What it costs to step onto the tile, or None if you can't stand there (off the map,
+    # water, or an NPC's tile)
     def moveCost(self, x, y):
-        if not inArea(self.area, x, y):
+        if not inArea(self.area, x, y) or self.npcAt(x, y):
             return None
         return TILES[tileAt(self.area, x, y)]["moveCost"]
 
@@ -281,8 +312,7 @@ class Adventure:
                 choices[(x, y)] = self.moveCost(x, y)
         return choices
 
-    # Moves the fighter one tile and returns an event (see doAction). Stepping onto a tile with
-    # wild enemies can start a battle (the event then has a "battle"). Raises ValueError if they can't
+    # Moves the fighter one tile and returns an event (see doAction). Raises ValueError if they can't
     def move(self, name, x, y, characters):
         problem = self.moveProblem(name, x, y)
         if problem:
@@ -292,11 +322,7 @@ class Adventure:
         member["x"], member["y"] = x, y
         member["ap"] -= cost
         tile = TILES[self.tileUnder(member)]
-        event = self.event("move", name, f"{name} {tile['arrive']}.", cost=cost)
-        battle = self.encounter(member, characters[name], MOVE_ENCOUNTER_CHANCE)
-        if battle:
-            event["battle"] = battle
-        return event
+        return self.event("move", name, f"{name} {tile['arrive']}.", cost=cost)
 
     # ---------- other actions ----------
 
@@ -356,11 +382,11 @@ class Adventure:
     def setMP(self, name, mp, characters):
         self.member(name)["mp"] = max(0, min(maxMana(characters[name].mana), round(mp)))
 
-    # ---------- wild enemies ----------
+    # ---------- NPCs ----------
 
-    # The wild enemies from data/enemies.json. If that file is broken there are none
+    # data/enemies.json. If that file is broken there are no enemies
     # (the Adventure setup screen shows why)
-    def wildEnemies(self):
+    def enemyData(self):
         if self.enemies is None:
             try:
                 self.enemies = loadEnemies()
@@ -368,53 +394,141 @@ class Adventure:
                 self.enemies = {}
         return self.enemies
 
-    # Maybe meets a wild enemy where the member stands. Returns {enemy, rare, text} for the screen
-    # to start a battle with (enemy is a Character at a level that fits the fighter), or None
-    def encounter(self, member, character, chance):
-        table = self.area["encounters"].get(self.tileUnder(member))
-        if not table or random.random() >= chance:
-            return None
-        enemy = pickEnemy(table, self.wildEnemies())
-        if enemy is None:
-            return None
-        foe = makeEnemy(enemy, enemyLevel(enemy, character.level))
-        rare = "A rare" if enemy["rare"] else "A wild"
-        text = f"{rare} {foe.name} (Lv {foe.level}) jumps out at {character.name}!"
-        self.addLog(text)
-        return {"enemy": foe, "rare": enemy["rare"], "text": text}
+    # The area's NPCs, leaving out any whose enemy isn't in data/enemies.json
+    def npcs(self):
+        if self.npcList is None:
+            enemies = self.enemyData()
+            self.npcList = [npc for npc in self.area["npcs"] if npc["enemy"] in enemies]
+        return self.npcList
 
-    # After a battle with a wild enemy: the fighter keeps the HP and mana they had left, a win
-    # gives XP (and maybe level ups), and a beaten fighter wakes up in the nearest town with
-    # a little HP and no action points left. result is Battle.result() with the fighter on side 0.
-    # Returns an event {kind: "battle", name, text, outcome, xp, levelsGained}; outcome is "won",
-    # "lost" or "draw" (a fight that hit the turn limit level on HP)
-    def finishBattle(self, name, result, enemy, characters):
+    def npc(self, npcId):
+        for npc in self.npcs():
+            if npc["id"] == npcId:
+                return npc
+        return None
+
+    def npcAt(self, x, y):
+        for npc in self.npcs():
+            if npc["x"] == x and npc["y"] == y:
+                return npc
+        return None
+
+    # The enemy an NPC is (from data/enemies.json), the level it fights at and what it's called
+    def npcEnemy(self, npc):
+        return self.enemyData()[npc["enemy"]]
+
+    def npcLevel(self, npc):
+        return npc["level"] or self.npcEnemy(npc)["levels"][0]
+
+    def npcName(self, npc):
+        return npc["name"] or self.npcEnemy(npc)["name"]
+
+    # What a fighter's beaten list remembers an NPC by. It includes the area, so ids only have to
+    # be different within one area file
+    def npcKey(self, npc):
+        return f"{self.area['id']}/{npc['id']}"
+
+    def hasBeaten(self, name, npc):
+        member = self.member(name)
+        return member is not None and self.npcKey(npc) in member["beaten"]
+
+    # How many of the area's NPCs this fighter has beaten
+    def beatenCount(self, name):
+        return sum(self.hasBeaten(name, npc) for npc in self.npcs())
+
+    # The NPCs close enough for this fighter to fight
+    def npcsInReach(self, name):
+        member = self.member(name)
+        if member is None:
+            return []
+        return [npc for npc in self.npcs() if distance(member, npc) <= NPC_RANGE]
+
+    # Why this fighter can't fight the NPC right now, or None if they can
+    def npcProblem(self, name, npcId):
+        problem = self.turnProblem(name)
+        if problem:
+            return problem
+        npc = self.npc(npcId)
+        if npc is None:
+            return f"There's no NPC called {npcId} here"
+        if distance(self.member(name), npc) > NPC_RANGE:
+            return f"{self.npcName(npc)} is too far away. Walk next to it first"
+        if NPC_FIGHT_COST > self.member(name)["ap"]:
+            return f"Fighting costs {NPC_FIGHT_COST} action points and {name} has {self.member(name)['ap']}"
+        return None
+
+    # Starts a fight with an NPC and pays the action points. Returns an event {kind: "npcFight",
+    # name, text, cost, battle} where battle is {npc, enemy, rare, rematch}: enemy is the NPC as a
+    # Character for the fight, and rematch is True if this fighter has beaten it before. The screen
+    # plays the fight and hands the result to finishBattle. Raises ValueError if the fighter can't
+    def fightNPC(self, name, npcId):
+        problem = self.npcProblem(name, npcId)
+        if problem:
+            raise ValueError(problem)
+        npc = self.npc(npcId)
+        enemyInfo = self.npcEnemy(npc)
+        enemy = makeEnemy(enemyInfo, self.npcLevel(npc))
+        enemy.name = self.npcName(npc)
+        rematch = self.hasBeaten(name, npc)
+        self.member(name)["ap"] -= NPC_FIGHT_COST
+        if rematch:
+            text = f"{name} challenges {enemy.name} (Lv {enemy.level}) to a rematch."
+        else:
+            text = f"{name} takes on {enemy.name} (Lv {enemy.level})!"
+        battle = {"npc": npc["id"], "enemy": enemy, "rare": enemyInfo["rare"], "rematch": rematch}
+        return self.event("npcFight", name, text, cost=NPC_FIGHT_COST, battle=battle)
+
+    # After a fight with an NPC. result is Battle.result() with the fighter on side 0, and battle
+    # is the "battle" from fightNPC's event.
+    # A first fight counts: the fighter keeps the HP and mana they had left, a win gives XP (and
+    # maybe level ups) and marks the NPC beaten for this fighter, and a beaten fighter wakes up in
+    # the nearest town with a little HP and no action points left.
+    # A rematch is practice: HP and mana stay as they were, a win gives REMATCH_XP of the XP, and
+    # losing does nothing.
+    # Returns an event {kind: "battle", name, text, outcome, xp, levelsGained, rematch}; outcome is
+    # "won", "lost" or "draw" (a fight that hit the turn limit level on HP)
+    def finishBattle(self, name, result, battle, characters):
         character = characters[name]
         member = self.member(name)
-        self.setHP(name, result["hp"][0], characters)
-        self.setMP(name, result["mp"][0], characters)
+        enemy = battle["enemy"]
+        rematch = battle["rematch"]
+        if not rematch:
+            self.setHP(name, result["hp"][0], characters)
+            self.setMP(name, result["mp"][0], characters)
         xp = 0
         levelsGained = 0
         if result["winner"] == 0:
             outcome = "won"
             xp = fightXP(character.powerLevel(), enemy.powerLevel(), "win")
+            if rematch:
+                xp = max(1, round(xp * REMATCH_XP))
             levelsGained = character.gainXP(xp)
-            text = f"{name} beat the {enemy.name} (Lv {enemy.level})! +{xp} XP."
+            if rematch:
+                text = f"{name} beat {enemy.name} again in a rematch! +{xp} XP."
+            else:
+                npc = self.npc(battle["npc"])
+                if npc is not None and self.npcKey(npc) not in member["beaten"]:
+                    member["beaten"].append(self.npcKey(npc))
+                text = f"{name} beat {enemy.name} (Lv {enemy.level})! +{xp} XP."
             if levelsGained:
                 text += f" Level up! {name} reached level {character.level}."
         elif result["winner"] == 1:
             outcome = "lost"
-            member["x"], member["y"] = self.nearestTown(member)
-            member["hp"] = max(1, round(maxHP(character) * KNOCKOUT_HP))
-            member["ap"] = 0
-            if result["knockout"]:
-                text = f"{name} was knocked out by the {enemy.name} and carried back to town."
+            if rematch:
+                text = f"{name} lost the rematch with {enemy.name}. No harm done."
             else:
-                text = f"{name} lost to the {enemy.name} on points and limped back to town."
+                member["x"], member["y"] = self.nearestTown(member)
+                member["hp"] = max(1, round(maxHP(character) * KNOCKOUT_HP))
+                member["ap"] = 0
+                if result["knockout"]:
+                    text = f"{name} was knocked out by {enemy.name} and carried back to town."
+                else:
+                    text = f"{name} lost to {enemy.name} on points and limped back to town."
         else:
             outcome = "draw"
-            text = f"{name} and the {enemy.name} fought to a draw."
-        return self.event("battle", name, text, outcome=outcome, xp=xp, levelsGained=levelsGained)
+            text = f"{name} and {enemy.name} fought to a draw."
+        return self.event("battle", name, text, outcome=outcome, xp=xp, levelsGained=levelsGained,
+                          rematch=rematch)
 
     # ---------- duels between players ----------
 
@@ -501,7 +615,7 @@ class Adventure:
 
     # After a duel: both fighters keep the HP and mana they had left. The winner gets fight XP
     # (more for beating someone stronger) and the loser is carried back to the nearest town like a
-    # fighter beaten by a wild enemy. result is Battle.result() with the challenger on side 0.
+    # fighter beaten by an NPC. result is Battle.result() with the challenger on side 0.
     # Returns an event {kind: "duel", name, text, winner, loser, xp, levelsGained, history}; winner
     # and loser are names (None for a draw) and history is the line for the fight history
     def finishDuel(self, result, characters):
@@ -587,7 +701,7 @@ class Adventure:
     def toDict(self):
         return {
             "area": self.area["id"],
-            "members": [dict(member) for member in self.members],
+            "members": [dict(member, beaten=list(member["beaten"])) for member in self.members],
             "turnOrder": list(self.turnOrder),
             "turnIndex": self.turnIndex,
             "day": self.day,
@@ -603,8 +717,8 @@ class Adventure:
                       "x": memberData.get("x", adventure.area["start"][0]),
                       "y": memberData.get("y", adventure.area["start"][1]),
                       "hp": memberData.get("hp", 1), "mp": memberData.get("mp", 0),
-                      "ap": memberData.get("ap", 0)}
-            # a fighter standing somewhere the map no longer allows goes back to the start
+                      "ap": memberData.get("ap", 0), "beaten": list(memberData.get("beaten", []))}
+            # a fighter standing somewhere the map no longer allows (or on an NPC) goes back to the start
             if adventure.moveCost(member["x"], member["y"]) is None:
                 member["x"], member["y"] = adventure.area["start"]
             adventure.members.append(member)
@@ -621,7 +735,7 @@ class Adventure:
 def maxHP(character):
     return character.health * HP_PER_HEALTH
 
-# How many tiles apart two members are, walking up, down, left and right
+# How many tiles apart two members (or a member and an NPC) are, walking up, down, left and right
 def distance(member, other):
     return abs(member["x"] - other["x"]) + abs(member["y"] - other["y"])
 
@@ -661,25 +775,10 @@ def doTrain(adventure, member, character):
     return adventure.event("train", character.name, text, cost=TRAIN_COST,
                            levelsGained=character.level - levelBefore)
 
-def exploreProblem(adventure, member, character):
-    tile = TILES[adventure.tileUnder(member)]
-    if not adventure.hasEncounters(adventure.tileUnder(member)):
-        return f"There's nothing to find on {tile['name'].lower()} tiles here"
-    return None
-
-# Searching the tile is much more likely to turn up a wild enemy than walking past
-def doExplore(adventure, member, character):
-    battle = adventure.encounter(member, character, EXPLORE_ENCOUNTER_CHANCE)
-    if battle:
-        return dict(kind="explore", name=character.name, text=battle["text"], cost=EXPLORE_COST, battle=battle)
-    return adventure.event("explore", character.name, f"{character.name} searched around but found nothing.",
-                           cost=EXPLORE_COST)
-
 # kind -> {name, cost, problem, do}. problem(adventure, member, character) returns why the action
 # can't be done (or None), on top of the turn and action point checks. To add an action, write its
 # functions and add it here: the buttons on the Adventure screen come from this
 ACTIONS = {
     "rest": {"name": "Rest", "cost": REST_COST, "problem": restProblem, "do": doRest},
     "train": {"name": "Train", "cost": TRAIN_COST, "problem": None, "do": doTrain},
-    "explore": {"name": "Explore", "cost": EXPLORE_COST, "problem": exploreProblem, "do": doExplore},
 }

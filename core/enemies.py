@@ -1,10 +1,10 @@
-# Wild enemies for Adventure battles. Enemies are data: data/enemies.json lists each one's name,
-# look, stats at the bottom of their level range, the levels they come in and their special
-# moves (built from blocks, like a fighter's). makeEnemy turns one into a Character at a level,
-# so a Battle can use it like any other fighter. Which enemies live where is in each area file.
+# Enemies for Adventure NPCs. Enemies are data: data/enemies.json lists each one's name, look,
+# stats at the bottom of their level range, the levels they come in and their special moves
+# (built from blocks, like a fighter's). makeEnemy turns one into a Character at a level, so a
+# Battle can use it like any other fighter. Which NPCs stand where (and at what level) is in each
+# area file.
 import json
 import os
-import random
 
 from core.character import Character, PLAIN_LOOK, STAT_NAMES
 from core.moves import makeBlock, makeMove
@@ -14,11 +14,6 @@ from core.moves import makeBlock, makeMove
 # Each level above the bottom of an enemy's level range adds this much to every stat.
 # With six stats that's 3 points a level, the same as a fighter gets for levelling up
 STATS_PER_LEVEL = 0.5
-
-# Stronger fighters meet stronger enemies: every level the fighter has above 1 adds this many
-# levels to the enemy, but never more than MAX_LEVELS_ABOVE_RANGE past the top of its range
-LEVEL_SCALING = 0.5
-MAX_LEVELS_ABOVE_RANGE = 5
 
 # The enemy file lives in data, next to core/
 ENEMIES_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "enemies.json")
@@ -88,12 +83,6 @@ def readEnemy(enemyId, data):
 
 # ---------- making an enemy to fight ----------
 
-# A level for this enemy when it meets a fighter of fighterLevel
-def enemyLevel(enemy, fighterLevel):
-    low, high = enemy["levels"]
-    level = random.randint(low, high) + int((fighterLevel - 1) * LEVEL_SCALING)
-    return min(level, high + MAX_LEVELS_ABOVE_RANGE)
-
 # The enemy as a Character at this level. It isn't on the roster; it only exists for one battle
 def makeEnemy(enemy, level):
     character = Character(enemy["name"])
@@ -104,11 +93,3 @@ def makeEnemy(enemy, level):
     character.look = dict(enemy["look"])
     character.specialMoves = [makeMove(move["name"], [dict(block) for block in move["blocks"]]) for move in enemy["moves"]]
     return character
-
-# Picks an enemy from an encounter table {enemy id: weight}. Ids that aren't in enemies are
-# skipped. Returns the enemy, or None if nothing in the table can be found
-def pickEnemy(table, enemies):
-    choices = [(enemies[enemyId], weight) for enemyId, weight in table.items() if enemyId in enemies]
-    if not choices:
-        return None
-    return random.choices([enemy for enemy, weight in choices], [weight for enemy, weight in choices])[0]

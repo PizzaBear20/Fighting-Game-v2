@@ -18,7 +18,8 @@ Run it: `python3 FightingGame.py` (Python 3, standard library only).
 `refreshAll()`. Battle rules run one turn at a time in `core/battle.py`; Characters-screen fights are
 simulated up front with it in `core/fight.py` and replayed as animation in `ui/fight.py`. Adventure
 mode's rules are in `core/adventure.py`, its maps are JSON files in `data/areas/`, and its screen is
-`ui/adventure.py`. Wild enemies are data in `data/enemies.json` (loaded by `core/enemies.py`).
+`ui/adventure.py`. Enemies are data in `data/enemies.json` (loaded by `core/enemies.py`) and stand on
+the map as NPCs listed in each area file; each fighter has to beat each NPC themselves.
 Adventure battles and duels are simulated too (`simulateFight` from the fighters' adventure HP) and
 replayed by `BattleWindow` / `DuelWindow` in `ui/battle.py`, which are `FightWindow`s.
 

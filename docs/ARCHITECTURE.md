@@ -21,7 +21,7 @@ FightingGame.py ──► ui/app.py  (main window, screens, global game state)
    players.py                                     save.py
                                                         │
                                                   data/areas/*.json (Adventure maps)
-                                                  data/enemies.json (wild enemies)
+                                                  data/enemies.json (enemies for NPCs)
         │
         ▼
    ui/theme.py ──► ui/drawing.py   (colors, fonts, widget helpers, fighter art)
@@ -47,8 +47,8 @@ FightingGame.py ──► ui/app.py  (main window, screens, global game state)
 | `fight.py` | The auto fight (Characters screen fights, Adventure battles and duels): runs a `Battle` with the AI on both sides, optionally from given starting HP/mana, and returns the **whole fight up front** | `simulateFight` |
 | `leveling.py` | All level/XP math and tuning numbers. Only `awardFightXP` changes fighters | `xpToNextLevel`, `moveBudget`, `moveSlots`, `nextSlotLevel`, `fightXP`, `awardFightXP`, `describeRewards`, `startingLevel` |
 | `players.py` | Player (owner) list: add / rename / remove, name validation | `addPlayer`, `renamePlayer`, `removePlayer`, `ownerChoices`, `fighterCount` |
-| `adventure.py` | **Adventure mode rules**: loading map areas from `data/areas`, the `Adventure` state (who's in it, where they stand, their HP and mana, action points, whose turn, day, log), moving, the action table (rest, train, explore), wild encounters and what a battle's result does to the fighter, challenges and duels between players' fighters, end turn, keeping up with roster changes (`sync`), `toDict`/`fromDict`. All Adventure tuning numbers are at the top | `Adventure` (`start`, `move`, `moveChoices`, `availableActions`, `doAction`, `encounter`, `finishBattle`, `challengeTargets`, `challengeProblem`, `challenge`, `answerChallenge`, `finishDuel`, `endTurn`, `setHP`, `setMP`, `sync`), `ACTIONS`, `TILES`, `listAreas`, `loadArea`, `maxHP`, `distance` |
-| `enemies.py` | **Wild enemies**: loading and checking `data/enemies.json`, picking an enemy from an area's encounter table, the enemy's level for a fighter, and turning an enemy into a `Character` at that level for a `Battle`. Its tuning numbers are at the top | `loadEnemies`, `enemyLevel`, `makeEnemy`, `pickEnemy`, `STATS_PER_LEVEL`, `LEVEL_SCALING` |
+| `adventure.py` | **Adventure mode rules**: loading map areas (tiles, start, NPCs) from `data/areas`, the `Adventure` state (who's in it, where they stand, their HP and mana, action points, which NPCs each has beaten, whose turn, day, log), moving, the action table (rest, train), NPCs (who's in reach, fighting one, and what the result does to the fighter, first fight vs rematch), challenges and duels between players' fighters, end turn, keeping up with roster changes (`sync`), `toDict`/`fromDict`. All Adventure tuning numbers are at the top | `Adventure` (`start`, `move`, `moveChoices`, `availableActions`, `doAction`, `npcs`, `npcAt`, `npcsInReach`, `npcProblem`, `fightNPC`, `finishBattle`, `hasBeaten`, `beatenCount`, `challengeTargets`, `challengeProblem`, `challenge`, `answerChallenge`, `finishDuel`, `endTurn`, `setHP`, `setMP`, `sync`), `ACTIONS`, `TILES`, `listAreas`, `loadArea`, `readNPCs`, `maxHP`, `distance` |
+| `enemies.py` | **Enemies** (what NPCs are): loading and checking `data/enemies.json`, and turning an enemy into a `Character` at a level for a `Battle`. Its tuning number is at the top | `loadEnemies`, `makeEnemy`, `STATS_PER_LEVEL` |
 | `save.py` | JSON save/load, versioned upgrades of old saves, broken-save handling | `SAVE_FILE`, `SAVE_VERSION`, `UPGRADES`, `saveGame`, `loadGame`, `SaveFileError` |
 
 Import graph inside core: `moves` ← `leveling` (none) ← `character` (imports `moves`, `leveling`)
@@ -86,26 +86,33 @@ Import graph inside core: `moves` ← `leveling` (none) ← `character` (imports
 - **Adventure** (`core/adventure.py`): a hot-seat map. Each player brings up to `MAX_TEAM_SIZE` of
   their fighters; everyone starts on the area's start tile at full HP. On a player's turn each of
   their fighters gets `ACTION_POINTS`; moving one tile costs the destination tile's `moveCost`
-  (water is blocked), and the other actions (rest, train, explore) come from the `ACTIONS` table, each with a
-  cost, an optional "why not" check and a function that does it. Training calls the fighter's own
-  `trainMany`, so it really changes the `Character` (dojo tiles give more sessions plus bonus XP).
-  Adventure HP and mana are kept per member, separate from the `Character`, so they last between
-  turns and battles (see "Wild battles" below). After the
-  last player in `turnOrder` ends their turn, the day goes up. `sync` drops fighters that were
-  deleted or lost their owner and follows player renames; `ui/app.py` runs it on every save.
+  (water and NPC tiles are blocked), and the other actions (rest, train) come from the `ACTIONS`
+  table, each with a cost, an optional "why not" check and a function that does it. Training calls
+  the fighter's own `trainMany`, so it really changes the `Character` (dojo tiles give more sessions
+  plus bonus XP). Adventure HP and mana are kept per member, separate from the `Character`, so they
+  last between turns and fights. After the last player in `turnOrder` ends their turn, the day goes
+  up. `sync` drops fighters that were deleted or lost their owner and follows player renames;
+  `ui/app.py` runs it on every save.
 - **Areas** are JSON files in `data/areas/` (shape in DATA.md). The setup screen lists every file
-  there, so adding an area is just adding a file. An area's `encounters` say which wild enemies live
-  on which tile types.
-- **Wild battles**: stepping onto a tile type that has encounters has `MOVE_ENCOUNTER_CHANCE` of
-  meeting an enemy, and the Explore action (only on those tiles) has `EXPLORE_ENCOUNTER_CHANCE`.
-  `Adventure.encounter` picks an enemy from the tile's weighted table (`core/enemies.py`), gives it
-  a level from its range plus a bit for the fighter's level, and makes it a `Character`; the move or
-  explore event carries it as `battle`. The Adventure screen then opens a `BattleWindow`
-  (`ui/battle.py`), which simulates the fight from the fighter's adventure HP and mana and plays
-  it back. Once it's watched, skipped or closed, `Adventure.finishBattle` puts HP and mana back on
-  the member, gives win XP with `fightXP` + `gainXP` (so level-ups work like anywhere else), or, on
-  a loss (knockout or on points), moves the fighter to the nearest town with `KNOCKOUT_HP` of their
-  HP and no action points left. A draw just keeps HP/mana. Losing or drawing gives no XP. Enemies are throwaway `Character`s and never join the roster.
+  there, so adding an area is just adding a file. An area's `npcs` say which enemies stand where,
+  at what level.
+- **NPCs** (no random encounters): each NPC is an enemy from `data/enemies.json` standing on its
+  own tile at a fixed level. Nobody can walk onto it; a fighter on a tile next to it
+  (`NPC_RANGE`) can `fightNPC` for `NPC_FIGHT_COST` AP. Beating NPCs is tracked **per fighter**
+  (each member's `beaten` list, by `npcKey` = "area/npc id"), so every fighter has to beat each one
+  themselves. `fightNPC` makes the enemy a `Character` with `makeEnemy` and returns an event with
+  `battle`; the Adventure screen opens a `BattleWindow` (`ui/battle.py`), which simulates the
+  fight from the fighter's adventure HP and mana and plays it back. Once it's watched, skipped or
+  closed, `Adventure.finishBattle` handles the result:
+  - **First fight** (not beaten yet): HP and mana go back on the member. A win gives `fightXP` +
+    `gainXP` (so level-ups work like anywhere else) and marks the NPC beaten for that fighter; a
+    loss (knockout or on points) moves the fighter to the nearest town with `KNOCKOUT_HP` of their
+    HP and no action points left; a draw just keeps HP/mana.
+  - **Rematch** (already beaten): practice. HP and mana don't change, a win gives `REMATCH_XP` of
+    the usual XP, and losing does nothing.
+
+  Enemies are throwaway `Character`s and never join the roster. NPCs whose enemy id isn't in
+  `data/enemies.json` are left off the map (`Adventure.npcs`).
 - **Duels** (players' fighters fighting each other): on your turn a fighter on or next to
   (`CHALLENGE_RANGE`) another player's fighter can `challenge` them for `CHALLENGE_COST` AP. The
   open challenge sits in `Adventure.challenged` (not saved) until the other player answers with
@@ -113,8 +120,8 @@ Import graph inside core: `moves` ← `leveling` (none) ← `character` (imports
   a level) and pushes them a tile away (`pushBackSpot`). Accepting returns an event with `duel`, and
   the Adventure screen opens a `DuelWindow` (`ui/battle.py`), which simulates the fight from both
   fighters' adventure HP and mana and plays it back. `finishDuel` puts HP/mana back, gives the winner `fightXP`
-  (upset bonus for beating someone stronger) and sends the loser to the nearest town like a wild
-  knockout. Its `history` line goes into the app's fight history through the screen's `onFight`.
+  (upset bonus for beating someone stronger) and sends the loser to the nearest town like a lost
+  NPC fight. Its `history` line goes into the app's fight history through the screen's `onFight`.
 
 ## ui/ — windows and screens
 
@@ -123,10 +130,10 @@ Import graph inside core: `moves` ← `leveling` (none) ← `character` (imports
 | `app.py` | Builds the root window, holds the **global state** (`characters`, `players`, `history`, `selectedName`, `adventure`), swaps screens (`showScreen`, `showMenu`, `showMode`, `showAdventure`), and builds the big **Characters screen** (roster, fighter card, fight panel, train-everyone, history). |
 | `menu.py` | `MainMenu`: title, two top fighters on a stage, mode buttons. |
 | `comingsoon.py` | `ComingSoonScreen`: placeholder used by modes not built yet. |
-| `adventure.py` | `AdventureScreen`: with no adventure, the setup (pick an area, tick up to 3 fighters per player; warns if an area or the enemies file is broken); otherwise the map canvas (tiles drawn once, fighters drawn with `drawFighter` at a small size on a ring in their player's color, green dashed outlines where the selected fighter can move), a team list with HP bars and action-point dots, the selected fighter's HP/MP and action buttons (built from `core.adventure.ACTIONS`), End Turn / Quit, a "Bob's turn!" banner and the log. Every change goes through `handleEvent` / `onChange`, which saves; an event with a `battle` opens a `BattleWindow` (`startBattle`). Rivals in reach get a red outline and a Challenge button; `onChallengeClick` asks the other player (a yes/no box) and an accepted challenge opens a `DuelWindow` (`startDuel`). |
+| `adventure.py` | `AdventureScreen`: with no adventure, the setup (pick an area, tick up to 3 fighters per player; warns if an area or the enemies file is broken); otherwise the map canvas (tiles drawn once; NPCs drawn with `drawFighter` with their level, on an orange ring if the selected fighter still has to beat them or a grey one with a ✓ if they have; fighters at a small size on a ring in their player's color; green dashed outlines where the selected fighter can move), a team list with HP bars and action-point dots, the selected fighter's HP/MP, NPCs beaten and action buttons (built from `core.adventure.ACTIONS`), End Turn / Quit, a "Bob's turn!" banner and the log. Every change goes through `handleEvent` / `onChange`, which saves. NPCs in reach get an orange outline and a Fight / Rematch button, and clicking one in reach fights it (`onFightClick`); the event's `battle` opens a `BattleWindow` (`startBattle`). Rivals in reach get a red outline and a Challenge button; `onChallengeClick` asks the other player (a yes/no box) and an accepted challenge opens a `DuelWindow` (`startDuel`). |
 | `pvp.py`, `campaign.py` | Game-mode screens. Still `ComingSoonScreen` subclasses. |
 | `fight.py` | `FightScene`: **all fight drawing and animation** — arena, health/mana bars, fighters with shields, statuses and a defending badge, and an animation for every battle event kind (`playEvent`), plus walk-in, intro, knockout, running away and final poses. Animations are generators that yield millisecond delays; `step` schedules the next frame. `FightWindow` (Toplevel) is a `FightScene` that runs `simulateFight` and plays the whole fight back, then records the result and awards XP when finished, skipped or closed. `buildWindow(result, title)` builds it around any finished fight, and `barTitles` / `playOpening` / `recordResult` are what Adventure fights change. |
-| `battle.py` | Adventure fights, all simulated: `AdventureFightWindow` is a `FightWindow` that plays a fight worked out from the fighters' adventure HP and mana, keeps clicks out of the rest of the game until it's closed, and instead of the Characters-screen XP calls `onFinish(result)` once (when finished, skipped or closed), then logs the event's text and any level-up. `BattleWindow` is one for a wild enemy ("A wild Slime appears!", levels on the bars; `onFinish` runs `finishBattle`). `DuelWindow` is one for two players' fighters ("DUEL!", owners on the bars; `onFinish` runs `finishDuel`). |
+| `battle.py` | Adventure fights, all simulated: `AdventureFightWindow` is a `FightWindow` that plays a fight worked out from the fighters' adventure HP and mana, keeps clicks out of the rest of the game until it's closed, and instead of the Characters-screen XP calls `onFinish(result)` once (when finished, skipped or closed), then logs the event's text and any level-up. `BattleWindow` is one for an NPC ("Slime blocks the way!", "A RARE ...!" or "REMATCH!", levels on the bars; `onFinish` runs `finishBattle`). `DuelWindow` is one for two players' fighters ("DUEL!", owners on the bars; `onFinish` runs `finishDuel`). |
 | `customize.py` | `CustomizeWindow` (Toplevel): edit a fighter's look with tabs of picture tiles and color swatches, presets, randomize, undo/redo. Layout is driven by the `TABS` table. |
 | `movecreator.py` | `MoveCreatorWindow` (Toplevel): build/edit a special move from blocks. **Built entirely from `core.moves.BLOCKS`**, so new blocks appear automatically. |
 | `players.py` | `PlayersWindow` (Toplevel): add/rename/remove players. |

@@ -50,21 +50,23 @@ use in `core/battle.py` (`battleFighter`, `Battle.stat`); `STATS` in `ui/app.py`
 ## Add an Adventure area (map)
 
 1. Copy `data/areas/meadow.json` to `data/areas/<id>.json` and change `name`, `description`,
-   `rows`, `start` and `encounters`. Letters are listed in DATA.md ("Area file").
+   `rows`, `start` and `npcs` (which enemies stand where, at what level). Letters and the NPC keys
+   are in DATA.md ("Area file"). Make sure NPCs don't wall off part of the map: nobody can walk
+   through an NPC's tile.
 2. That's it: the setup screen lists every file in `data/areas`. If the file is wrong, the setup
    screen shows why (from `loadArea`) instead of offering it.
 
-## Add a wild enemy
+## Add an enemy or NPC
 
-1. Add an entry to `data/enemies.json` (shape in DATA.md, "Enemy file"): name, level range, stats
-   at the lowest level, a look and moves built from blocks. An easy way to get a look is to make a
-   fighter in the Customize window and copy their `look` from the save.
-2. Add its id with a weight to the `encounters` of the areas and tile types it should live on.
-3. No code needed. If the file is wrong, the Adventure setup screen shows why.
+1. A new kind of enemy: add an entry to `data/enemies.json` (shape in DATA.md, "Enemy file"):
+   name, level range, stats at the lowest level, a look and moves built from blocks. An easy way to
+   get a look is to make a fighter in the Customize window and copy their `look` from the save.
+2. To put it on a map, add an NPC to the area's `npcs` with a new `id`, the enemy id, a spot and a
+   level. The same enemy can stand in several places at different levels.
+3. No code needed. If a file is wrong, the Adventure setup screen shows why.
 
-To make every wild battle easier or harder, change the numbers at the top of `core/enemies.py`
-(stat growth per level, how much the fighter's level pushes enemy levels up) and the encounter
-chances / knockout HP at the top of `core/adventure.py`.
+To make every enemy easier or harder, change `STATS_PER_LEVEL` in `core/enemies.py` or the NPC
+levels in the area files; fight cost, rematch XP and knockout HP are at the top of `core/adventure.py`.
 
 A new **tile type** needs code: add it to `TILES` in `core/adventure.py` (with a new letter),
 give it a color in `TILE_COLORS` and, if you like, details in `drawTileDetails` in `ui/adventure.py`,
@@ -76,10 +78,9 @@ and add it to the table in DATA.md.
    that does it and returns `adventure.event(kind, name, text, ...)`, optionally a
    `xProblem(adventure, member, character)` returning why it can't be done (e.g. only on some
    tiles), and add it to `ACTIONS`. The button appears on the Adventure screen by itself.
-2. To start a wild battle from it (like Explore does), call
-   `adventure.encounter(member, character, chance)` and, if it returns something, put it in the
-   event as `battle`. `AdventureScreen.handleEvent` opens the `BattleWindow` for any event with a
-   `battle`, and `finishBattle` handles the result.
+2. To start a fight from it, put a `battle` dict shaped like `fightNPC`'s in the event:
+   `AdventureScreen.handleEvent` opens the `BattleWindow` for any event with a `battle`, and
+   `finishBattle` handles the result.
 3. Update the event kinds in DATA.md.
 
 ## Build a real game mode (PvP / Campaign)
@@ -121,10 +122,11 @@ the AI should use it, add it to `Battle.chooseAction`, since every fight is simu
 
 ## Tune balance
 
-- Adventure (action points, costs, healing, dojo bonus, team size, tile move costs, encounter
-  chances, knockout HP, challenge cost and range, refusal XP): top of `core/adventure.py`.
-- Wild enemy strength (stat growth per level, level scaling): top of `core/enemies.py`; each
-  enemy's own stats and moves: `data/enemies.json`.
+- Adventure (action points, costs, healing, dojo bonus, team size, tile move costs, NPC fight
+  cost and range, rematch XP, knockout HP, challenge cost and range, refusal XP): top of
+  `core/adventure.py`.
+- Enemy strength: stat growth per level at the top of `core/enemies.py`; each enemy's own stats and
+  moves in `data/enemies.json`; each NPC's level in its area file.
 - Fight/battle numbers: constants at the top of `core/battle.py`.
 - XP, levels, budget, slots: constants at the top of `core/leveling.py`.
 - Block costs and limits: `addBlock` calls and constants in `core/moves.py`.
@@ -153,8 +155,10 @@ print(loadGame(saveFile=path))   # (characters, players, history, adventure)
 
 An adventure can be played the same way: `Adventure.start(loadArea("meadow"), {"P1": ["A"]}, characters)`,
 then `move(name, x, y, characters)`, `doAction`, `endTurn`, and `saveGame(..., adventure, saveFile=path)`.
-A wild battle: make an enemy with `makeEnemy(loadEnemies()["slime"], 2)`, play a `Battle` with the
-loop above, then `adventure.finishBattle(name, battle.result(), enemy, characters)`. Set
-`core.adventure.EXPLORE_ENCOUNTER_CHANCE = 1` to make Explore always find something.
+An NPC fight: walk a fighter next to an NPC (`adventure.npcs()` lists them with their `x`, `y`),
+`event = adventure.fightNPC(name, npcId)`, then
+`adventure.finishBattle(name, result, event["battle"], characters)` with `result` from
+`simulateFight(character, event["battle"]["enemy"])`. Any `{winner, knockout, hp, mp}` dict works as
+the result too, so a win or loss can be forced.
 The real Adventure screen can be built in a plain `tk.Tk()` with an `onChange` that saves to a temp
 path, without going through `ui/app.py` (whose `refreshAll` saves to the real file).

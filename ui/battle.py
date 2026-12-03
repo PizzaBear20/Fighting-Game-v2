@@ -48,28 +48,31 @@ class AdventureFightWindow(FightWindow):
         return None
 
 
-# A fight with a wild enemy. The fighter is side 0
+# A fight with an enemy NPC. The fighter is side 0
 class BattleWindow(AdventureFightWindow):
-    # character is the fighter, enemy the wild enemy (a Character from core/enemies.py).
-    # startHP/startMP are what the fighter has on the adventure. onFinish(result) is called once
-    # with the fight's result and returns Adventure.finishBattle's event
-    def __init__(self, parent, character, enemy, startHP, startMP, onFinish, rare=False):
+    # character is the fighter, enemy the NPC (a Character from core/enemies.py). startHP/startMP
+    # are what the fighter has on the adventure. rematch is True if they've beaten this NPC before.
+    # onFinish(result) is called once with the fight's result and returns Adventure.finishBattle's event
+    def __init__(self, parent, character, enemy, startHP, startMP, onFinish, rare=False, rematch=False):
         self.characters = [character, enemy]
         self.enemy = enemy
         self.rare = rare
+        self.rematch = rematch
         self.onFinish = onFinish
         result = simulateFight(character, enemy, startHP=[startHP, None], startMP=[startMP, None])
-        self.buildWindow(parent, result, f"{character.name} vs a wild {enemy.name}")
+        self.buildWindow(parent, result, f"{character.name} vs {enemy.name}")
         self.holdFocus(parent)
 
     def barTitles(self):
         return [f"{character.name}  Lv {character.level}" for character in self.characters]
 
     def playOpening(self):
-        if self.rare:
+        if self.rematch:
+            self.announce("REMATCH!")
+        elif self.rare:
             self.announce(f"A RARE {self.enemy.name.upper()}!", theme.GOLD)
         else:
-            self.announce(f"A wild {self.enemy.name} appears!")
+            self.announce(f"{self.enemy.name} blocks the way!")
         yield 1200
         yield from super().playOpening()
 
