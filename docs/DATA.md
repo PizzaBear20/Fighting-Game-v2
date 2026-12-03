@@ -141,9 +141,13 @@ List of two `{name, xp, levelsGained, level}` dicts, one per fighter.
   "start": [6, 3],
   "legend": "just a note for people editing the file; the game ignores it",
   "rows": ["^^^^ff........~~", "..."],
+  "spots": [
+    {"stat": "speed", "at": [4, 3]},
+    {"stat": "health", "at": [8, 5], "name": "Hot Spring"}
+  ],
   "npcs": [
     {"id": "fieldSlime", "enemy": "slime", "level": 1, "at": [8, 3]},
-    {"id": "dojoBandit", "enemy": "bandit", "level": 4, "at": [12, 4], "name": "Dojo Bandit"}
+    {"id": "dojoBandit", "enemy": "bandit", "level": 4, "at": [12, 4], "name": "Bandit Brawler"}
   ]
 }
 ```
@@ -161,7 +165,17 @@ standing on the map:
 | `level` | optional; the level it fights at (default: the bottom of the enemy's `levels`) |
 | `name` | optional; what it's called instead of the enemy's name |
 
-An old `encounters` key (random wild enemies) is ignored.
+`spots` (optional) are the training spots. Standing on one and training gives
+`SPOT_TRAINING_SESSIONS` sessions of its stat instead of one session of a random stat:
+
+| Key | Meaning |
+|---|---|
+| `stat` | the stat it trains: `health`, `strength`, `speed`, `mana`, `battleIQ` or `defense` |
+| `at` | `[x, y]`, a tile you can stand on that isn't an NPC's or another spot's tile |
+| `name` | optional; defaults to the stat's name in `SPOT_NAMES` (e.g. "Running Track" for speed) |
+
+An old `encounters` key (random wild enemies) is ignored. The old dojo letter `D` is gone, so an
+area file that still uses it shows "unknown tile 'D'" on the setup screen; change it to `.`.
 
 | Letter | Tile | Move cost | Notes |
 |---|---|---|---|
@@ -170,11 +184,10 @@ An old `encounters` key (random wild enemies) is ignored.
 | `^` | mountain | 3 | |
 | `~` | water | blocked | |
 | `T` | town | 1 | resting heals fully |
-| `D` | dojo | 1 | training gives `DOJO_TRAINING_SESSIONS` sessions + `DOJO_BONUS_XP` |
 
-`loadArea` returns `{id, name, description, width, height, tiles, start, npcs}` with
-`tiles[y][x]` a tile type, `start` an `(x, y)` tuple and each NPC `{id, enemy, level, name, x, y}`
-(`level` and `name` are `None` when the file leaves them out).
+`loadArea` returns `{id, name, description, width, height, tiles, start, npcs, spots}` with
+`tiles[y][x]` a tile type, `start` an `(x, y)` tuple, each NPC `{id, enemy, level, name, x, y}`
+(`level` and `name` are `None` when the file leaves them out) and each spot `{stat, name, x, y}`.
 
 ## Enemy file (`data/enemies.json`)
 
@@ -221,11 +234,13 @@ Member (one fighter on the adventure):
 | `ap` | action points left this turn (0 when it isn't their player's turn) |
 | `beaten` | the NPCs this fighter has beaten, as `"<area id>/<npc id>"`; starts empty |
 
-Action (from `availableActions(name, characters)`): `{kind, name, cost, problem}` — `problem` is
+Action (from `availableActions(name, characters)`): `{kind, name, cost, problem}` — `name` is the
+button text (it can depend on where the fighter stands, like "Train speed"), and `problem` is
 `None` if it can be done now, otherwise text to show.
 
 Event (from `move` and `doAction`): `{kind, name, text, cost, ...}`. `kind` is `move`, `rest` or
-`train`; `rest` adds `heal`, `train` adds `levelsGained`. `text` is also added to the log.
+`train`; `rest` adds `heal`, `train` adds `levelsGained` and `stat` (the spot's stat, or `None` for
+random training off a spot). `text` is also added to the log.
 
 NPC fight event (from `fightNPC(name, npcId)`): `{kind: "npcFight", name, text, cost, battle}` where
 `battle` is `{npc, enemy, rare, rematch}`: `npc` is the NPC's id, `enemy` a `Character` from

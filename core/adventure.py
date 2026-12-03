@@ -1,6 +1,7 @@
 # Adventure mode: a hot-seat map game. Each player brings up to MAX_TEAM_SIZE of their fighters
 # onto a map of tiles. Players take turns; on your turn each of your fighters gets action points
-# to move, train or rest. A day passes once everyone has had a turn. Enemy NPCs stand at fixed
+# to move, train or rest. Training anywhere is weak; training spots on the map train one stat
+# well. A day passes once everyone has had a turn. Enemy NPCs stand at fixed
 # spots on the map: walk next to one to fight it, and the screen then plays the fight. Every
 # fighter has to beat each NPC for themselves; after that they can rematch it for practice.
 # Fighters keep their HP and mana between turns and between fights. Every number for Adventure
@@ -12,7 +13,7 @@ import json
 import os
 
 from core.battle import HP_PER_HEALTH, maxMana
-from core.character import UNASSIGNED
+from core.character import STAT_NAMES, UNASSIGNED
 from core.enemies import loadEnemies, makeEnemy
 from core.leveling import fightXP
 
@@ -43,10 +44,20 @@ KNOCKOUT_HP = 0.1
 # Resting heals this much of a fighter's max HP. Resting in a town heals them fully
 REST_HEAL = 0.25
 
-# Training anywhere is one training session. On a dojo it's more sessions plus bonus XP
+# Training anywhere is one session of a random stat. On a training spot it's this many sessions
+# of the spot's stat
 FIELD_TRAINING_SESSIONS = 1
-DOJO_TRAINING_SESSIONS = 3
-DOJO_BONUS_XP = 10
+SPOT_TRAINING_SESSIONS = 3
+
+# What a training spot is called (unless the area file names it), for each stat it can train
+SPOT_NAMES = {
+    "health": "Healing Spring",
+    "strength": "Boulder Field",
+    "speed": "Running Track",
+    "mana": "Mana Shrine",
+    "battleIQ": "Puzzle Stones",
+    "defense": "Sparring Posts",
+}
 
 # Challenging another player's fighter to a duel costs this many action points. You have to be
 # on their tile or next to it (this many tiles away at most)
@@ -72,9 +83,6 @@ TILES = {
               "arrive": "swam"},
     "town": {"name": "Town", "letter": "T", "moveCost": 1, "about": "Rest here to heal fully.",
              "arrive": "walked into town"},
-    "dojo": {"name": "Dojo", "letter": "D", "moveCost": 1,
-             "about": f"Train here for {DOJO_TRAINING_SESSIONS} sessions and +{DOJO_BONUS_XP} XP.",
-             "arrive": "arrived at the dojo"},
 }
 TILE_BY_LETTER = {tile["letter"]: tileType for tileType, tile in TILES.items()}
 
@@ -91,9 +99,9 @@ def listAreas(areasDir=AREAS_DIR):
     return sorted(fileName[:-5] for fileName in os.listdir(areasDir) if fileName.endswith(".json"))
 
 # Reads data/areas/<areaId>.json and returns {id, name, description, width, height, tiles, start,
-# npcs}. tiles[y][x] is a tile type from TILES and start is (x, y). npcs is a list of
-# {id, enemy, level, name, x, y} (level and name are None when the file leaves them out).
-# Raises ValueError if the file is wrong
+# npcs, spots}. tiles[y][x] is a tile type from TILES and start is (x, y). npcs is a list of
+# {id, enemy, level, name, x, y} (level and name are None when the file leaves them out). spots
+# is a list of training spots {stat, name, x, y}. Raises ValueError if the file is wrong
 def loadArea(areaId, areasDir=AREAS_DIR):
     path = os.path.join(areasDir, areaId + ".json")
     try:
@@ -133,7 +141,35 @@ def loadArea(areaId, areasDir=AREAS_DIR):
         raise ValueError(f"area '{areaId}' starts on a tile you can't stand on")
 
     area["npcs"] = readNPCs(areaId, area, data.get("npcs", []))
+    area["spots"] = readSpots(areaId, area, data.get("spots", []))
     return area
+
+# Checks an area's training spots. Each stands on a tile you can stand on (not an NPC's)
+def readSpots(areaId, area, spotsData):
+    if not isinstance(spotsData, list):
+        raise ValueError(f"area '{areaId}' spots should be a list")
+    taken = {(npc["x"], npc["y"]) for npc in area["npcs"]}
+    spots = []
+    for number, data in enumerate(spotsData, 1):
+        if not isinstance(data, dict):
+            raise ValueError(f"area '{areaId}' training spot {number} should be an object")
+        stat = data.get("stat")
+        if stat not in STAT_NAMES:
+            raise ValueError(f"area '{areaId}' training spot {number} needs a stat: one of {', '.join(STAT_NAMES)}")
+        at = data.get("at")
+        if not (isinstance(at, list) and len(at) == 2 and all(isinstance(n, int) for n in at)):
+            raise ValueError(f"area '{areaId}' training spot {number} needs a spot like \"at\": [3, 4]")
+        x, y = at
+        if not inArea(area, x, y) or TILES[tileAt(area, x, y)]["moveCost"] is None:
+            raise ValueError(f"area '{areaId}' training spot {number} is on a tile you can't stand on")
+        if (x, y) in taken:
+            raise ValueError(f"area '{areaId}' training spot {number} is on a tile an NPC or another spot already uses")
+        name = data.get("name", SPOT_NAMES[stat])
+        if not (isinstance(name, str) and name.strip()):
+            raise ValueError(f"area '{areaId}' training spot {number} name should be some text")
+        taken.add((x, y))
+        spots.append({"stat": stat, "name": name, "x": x, "y": y})
+    return spots
 
 # Checks an area's NPC list. Enemy ids that aren't in data/enemies.json are only skipped when the
 # adventure is played (Adventure.npcs), so a typo there can't break the map
@@ -243,6 +279,16 @@ class Adventure:
     def tileUnder(self, member):
         return tileAt(self.area, member["x"], member["y"])
 
+    # The training spot on this tile, or None
+    def spotAt(self, x, y):
+        for spot in self.area["spots"]:
+            if spot["x"] == x and spot["y"] == y:
+                return spot
+        return None
+
+    def spotUnder(self, member):
+        return self.spotAt(member["x"], member["y"])
+
     def addLog(self, text):
         self.log.append(text)
         del self.log[:-LOG_LENGTH]
@@ -329,9 +375,11 @@ class Adventure:
     # What the fighter can do besides moving, for the action buttons. Each is
     # {kind, name, cost, problem} where problem is None if they can do it now
     def availableActions(self, name, characters):
+        member = self.member(name)
         actions = []
         for kind, action in ACTIONS.items():
-            actions.append({"kind": kind, "name": action["name"], "cost": action["cost"],
+            label = action["label"](self, member) if action.get("label") else action["name"]
+            actions.append({"kind": kind, "name": label, "cost": action["cost"],
                             "problem": self.actionProblem(name, kind, characters)})
         return actions
 
@@ -761,24 +809,27 @@ def doRest(adventure, member, character):
         text = f"{character.name} rested and healed {member['hp'] - before} HP."
     return adventure.event("rest", character.name, text, cost=REST_COST, heal=member["hp"] - before)
 
+# On a training spot: several sessions of its stat. Anywhere else: one session of a random stat
 def doTrain(adventure, member, character):
-    onDojo = adventure.tileUnder(member) == "dojo"
-    sessions = DOJO_TRAINING_SESSIONS if onDojo else FIELD_TRAINING_SESSIONS
+    spot = adventure.spotUnder(member)
     levelBefore = character.level
-    text = character.trainMany("random", sessions)
-    if onDojo:
-        levelAfterTraining = character.level
-        character.gainXP(DOJO_BONUS_XP)
-        text = f"At the dojo: {text} Dojo bonus +{DOJO_BONUS_XP} XP."
-        if character.level > levelAfterTraining:
-            text += f" Level up! {character.name} reached level {character.level}."
+    if spot:
+        text = f"At the {spot['name']}: " + character.trainMany(spot["stat"], SPOT_TRAINING_SESSIONS)
+    else:
+        text = character.trainMany("random", FIELD_TRAINING_SESSIONS)
     return adventure.event("train", character.name, text, cost=TRAIN_COST,
-                           levelsGained=character.level - levelBefore)
+                           levelsGained=character.level - levelBefore, stat=spot["stat"] if spot else None)
 
-# kind -> {name, cost, problem, do}. problem(adventure, member, character) returns why the action
-# can't be done (or None), on top of the turn and action point checks. To add an action, write its
-# functions and add it here: the buttons on the Adventure screen come from this
+# "Train strength" on a strength spot, plain "Train" anywhere else
+def trainLabel(adventure, member):
+    spot = adventure.spotUnder(member) if member else None
+    return f"Train {STAT_NAMES[spot['stat']]}" if spot else "Train"
+
+# kind -> {name, cost, problem, do, label}. problem(adventure, member, character) returns why the
+# action can't be done (or None), on top of the turn and action point checks. label(adventure,
+# member) is optional and gives the button text where it depends on where the fighter stands. To add
+# an action, write its functions and add it here: the buttons on the Adventure screen come from this
 ACTIONS = {
     "rest": {"name": "Rest", "cost": REST_COST, "problem": restProblem, "do": doRest},
-    "train": {"name": "Train", "cost": TRAIN_COST, "problem": None, "do": doTrain},
+    "train": {"name": "Train", "cost": TRAIN_COST, "problem": None, "do": doTrain, "label": trainLabel},
 }

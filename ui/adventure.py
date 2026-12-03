@@ -3,7 +3,8 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from core.adventure import Adventure, ACTION_POINTS, CHALLENGE_COST, MAX_TEAM_SIZE, NPC_FIGHT_COST, REFUSE_XP, \
-    TILES, listAreas, loadArea, maxHP
+    SPOT_TRAINING_SESSIONS, TILES, listAreas, loadArea, maxHP
+from core.character import STAT_NAMES
 from core.battle import maxMana
 from core.enemies import loadEnemies
 from ui import theme
@@ -32,7 +33,6 @@ class AdventureScreen:
         "mountain": "#6b665f",
         "water": "#2a5d94",
         "town": "#3f7a3a",
-        "dojo": "#3f7a3a",
     }
     MOVE_COLOR = "#7dff8a"
     RIVAL_COLOR = theme.RED
@@ -87,7 +87,7 @@ class AdventureScreen:
         box.grid(row=0, column=0, padx=16, pady=16)
         theme.label(body, "ADVENTURE", font=theme.TITLE_FONT).pack(padx=40, pady=(16, 4))
         theme.label(body, "Take turns on one computer. Walk the map and beat the enemies waiting around it, "
-                          "train at dojos, rest in towns, and challenge each other's fighters to duels.",
+                          "train at the training spots, rest in towns, and challenge each other's fighters to duels.",
                     fg=theme.MUTED, wraplength=520, justify="center").pack(padx=30)
 
         # the areas that load. Broken area files are listed so they can be fixed
@@ -295,10 +295,44 @@ class AdventureScreen:
         startX, startY = area["start"]
         left, top, right, bottom = self.tileBox(startX, startY)
         canvas.create_text(right - 4, top + 3, text="⚑", fill=theme.TEXT, anchor="ne", font=theme.SMALL_FONT, tags="tiles")
+        for spot in area["spots"]:
+            self.drawSpot(canvas, spot)
+
+    # A training spot: a dotted outline in its stat's color and a little picture of what it is
+    def drawSpot(self, canvas, spot):
+        left, top, right, bottom = self.tileBox(spot["x"], spot["y"])
+        color = theme.STAT_COLORS.get(spot["stat"], theme.TEXT)
+        canvas.create_rectangle(left + 4, top + 4, right - 4, bottom - 4, outline=color, width=2, dash=(2, 2),
+                                tags="tiles")
+        cx, cy = left + self.TILE / 2, top + 20
+        stat = spot["stat"]
+        if stat == "strength":
+            for x0, y0, size in ((cx - 15, cy - 2, 15), (cx - 3, cy - 7, 17)):
+                canvas.create_oval(x0, y0, x0 + size, y0 + size * 0.85, fill="#888d96", outline="#55585f", tags="tiles")
+        elif stat == "speed":
+            canvas.create_oval(cx - 17, cy - 8, cx + 17, cy + 10, outline="#c9a16c", width=4, tags="tiles")
+            canvas.create_oval(cx - 17, cy - 8, cx + 17, cy + 10, outline="#f5f6fa", width=1, dash=(3, 3), tags="tiles")
+        elif stat == "health":
+            canvas.create_oval(cx - 15, cy - 7, cx + 15, cy + 9, fill="#4eadd0", outline="#9fe0f5", width=2, tags="tiles")
+            canvas.create_line(cx - 5, cy + 1, cx + 5, cy + 1, fill="#ffffff", width=3, tags="tiles")
+            canvas.create_line(cx, cy - 4, cx, cy + 6, fill="#ffffff", width=3, tags="tiles")
+        elif stat == "defense":
+            for px in (cx - 10, cx + 10):
+                canvas.create_rectangle(px - 3, cy - 10, px + 3, cy + 12, fill="#8b5a2b", outline="#4a2f15", tags="tiles")
+                canvas.create_line(px - 8, cy - 3, px + 8, cy - 3, fill="#8b5a2b", width=3, tags="tiles")
+                canvas.create_rectangle(px - 4, cy + 2, px + 4, cy + 6, fill="#d7b17b", outline="", tags="tiles")
+        elif stat == "mana":
+            canvas.create_rectangle(cx - 9, cy + 8, cx + 9, cy + 13, fill="#888d96", outline="#55585f", tags="tiles")
+            canvas.create_polygon(cx, cy - 13, cx + 8, cy - 1, cx, cy + 9, cx - 8, cy - 1, fill=color,
+                                  outline="#e3ccff", tags="tiles")
+        elif stat == "battleIQ":
+            for sx, sy in ((cx - 13, cy - 2), (cx, cy - 8), (cx + 13, cy - 2)):
+                canvas.create_rectangle(sx - 5, sy - 5, sx + 5, sy + 5, fill="#888d96", outline="#55585f", tags="tiles")
+            canvas.create_text(cx, cy - 8, text="?", fill=color, font=(theme.FONT, 10, "bold"), tags="tiles")
 
     def drawTileDetails(self, canvas, tileType, left, top, rng, color):
         t = self.TILE
-        if tileType in ("grass", "town", "dojo"):
+        if tileType in ("grass", "town"):
             for count in range(rng.randint(2, 4)):
                 gx, gy = left + rng.uniform(5, t - 5), top + rng.uniform(8, t - 4)
                 canvas.create_line(gx - 3, gy - 4, gx, gy, gx + 3, gy - 4, fill=lighter(color, 0.2), tags="tiles")
@@ -325,14 +359,6 @@ class AdventureScreen:
                                         outline="#7a5c3a", tags="tiles")
                 canvas.create_polygon(hx - size - 3, hy - size * 0.6, hx, hy - size * 1.6, hx + size + 3, hy - size * 0.6,
                                       fill="#c0392b", outline="#7a1f16", tags="tiles")
-        elif tileType == "dojo":
-            cx = left + t / 2
-            canvas.create_rectangle(cx - 13, top + 20, cx + 13, top + 38, fill="#f0e2c4", outline="#5b3a1e", tags="tiles")
-            canvas.create_rectangle(cx - 4, top + 28, cx + 4, top + 38, fill="#5b3a1e", outline="", tags="tiles")
-            canvas.create_polygon(cx - 21, top + 21, cx - 15, top + 12, cx + 15, top + 12, cx + 21, top + 21,
-                                  fill="#8e2a1e", outline="#4a140e", tags="tiles")
-            canvas.create_polygon(cx - 12, top + 12, cx, top + 5, cx + 12, top + 12, fill="#8e2a1e",
-                                  outline="#4a140e", tags="tiles")
 
     # Outlines where the selected fighter can go
     def drawMarks(self):
@@ -505,7 +531,7 @@ class AdventureScreen:
                                      f"  ·  MP {adventure.mp(name, self.characters)}/{maxMana(character.mana)}"
                                      f"  ·  {member['ap']}/{ACTION_POINTS} AP\n"
                                      f"Enemies beaten: {adventure.beatenCount(name)}/{len(adventure.npcs())}\n"
-                                     f"On: {self.tileText(adventure.tileUnder(member))}")
+                                     f"On: {self.placeText(member['x'], member['y'])}")
         problems = []
         for action in adventure.availableActions(member["name"], self.characters):
             button = ttk.Button(self.actionRow, text=f"{action['name']} ({action['cost']} AP)", style="Accent.TButton",
@@ -618,7 +644,7 @@ class AdventureScreen:
         if spot is None:
             self.tileInfo.config(text="")
             return
-        text = self.tileText(self.adventure.area["tiles"][spot[1]][spot[0]])
+        text = self.placeText(*spot)
         here = [member["name"] for member in self.adventure.membersAt(*spot)]
         if here:
             text += "   Here: " + ", ".join(here)
@@ -627,9 +653,12 @@ class AdventureScreen:
             text += "   " + self.npcText(npc)
         self.tileInfo.config(text=text)
 
-    # "Grass — Open fields."
-    def tileText(self, tileType):
-        tile = TILES[tileType]
+    # "Grass — Open fields.", or what a training spot there trains
+    def placeText(self, x, y):
+        spot = self.adventure.spotAt(x, y)
+        if spot is not None:
+            return f"{spot['name']} — Train here for {SPOT_TRAINING_SESSIONS} sessions of {STAT_NAMES[spot['stat']]}."
+        tile = TILES[self.adventure.area["tiles"][y][x]]
         return f"{tile['name']} — {tile['about']}"
 
     # Who an NPC is, and whether the selected fighter has beaten it yet

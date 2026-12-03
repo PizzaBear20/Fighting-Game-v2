@@ -50,8 +50,8 @@ use in `core/battle.py` (`battleFighter`, `Battle.stat`); `STATS` in `ui/app.py`
 ## Add an Adventure area (map)
 
 1. Copy `data/areas/meadow.json` to `data/areas/<id>.json` and change `name`, `description`,
-   `rows`, `start` and `npcs` (which enemies stand where, at what level). Letters and the NPC keys
-   are in DATA.md ("Area file"). Make sure NPCs don't wall off part of the map: nobody can walk
+   `rows`, `start`, `spots` (training spots and their stats) and `npcs` (which enemies stand where,
+   at what level). Letters, spot keys and NPC keys are in DATA.md ("Area file"). Make sure NPCs don't wall off part of the map: nobody can walk
    through an NPC's tile.
 2. That's it: the setup screen lists every file in `data/areas`. If the file is wrong, the setup
    screen shows why (from `loadArea`) instead of offering it.
@@ -68,6 +68,10 @@ use in `core/battle.py` (`battleFighter`, `Battle.stat`); `STATS` in `ui/app.py`
 To make every enemy easier or harder, change `STATS_PER_LEVEL` in `core/enemies.py` or the NPC
 levels in the area files; fight cost, rematch XP and knockout HP are at the top of `core/adventure.py`.
 
+A new **training spot** on a map is just an entry in the area's `spots`. A new *look* for a spot
+(or for a stat that has none) goes in `drawSpot` in `ui/adventure.py`; its default name is in
+`SPOT_NAMES` in `core/adventure.py`.
+
 A new **tile type** needs code: add it to `TILES` in `core/adventure.py` (with a new letter),
 give it a color in `TILE_COLORS` and, if you like, details in `drawTileDetails` in `ui/adventure.py`,
 and add it to the table in DATA.md.
@@ -77,7 +81,9 @@ and add it to the table in DATA.md.
 1. `core/adventure.py`: add a cost constant at the top, write `doX(adventure, member, character)`
    that does it and returns `adventure.event(kind, name, text, ...)`, optionally a
    `xProblem(adventure, member, character)` returning why it can't be done (e.g. only on some
-   tiles), and add it to `ACTIONS`. The button appears on the Adventure screen by itself.
+   tiles), and add it to `ACTIONS`. The button appears on the Adventure screen by itself. Give it
+   a `label(adventure, member)` too if the button text should change with where the fighter stands
+   (like Train's).
 2. To start a fight from it, put a `battle` dict shaped like `fightNPC`'s in the event:
    `AdventureScreen.handleEvent` opens the `BattleWindow` for any event with a `battle`, and
    `finishBattle` handles the result.
@@ -122,7 +128,7 @@ the AI should use it, add it to `Battle.chooseAction`, since every fight is simu
 
 ## Tune balance
 
-- Adventure (action points, costs, healing, dojo bonus, team size, tile move costs, NPC fight
+- Adventure (action points, costs, healing, training sessions off and on a spot, team size, tile move costs, NPC fight
   cost and range, rematch XP, knockout HP, challenge cost and range, refusal XP): top of
   `core/adventure.py`.
 - Enemy strength: stat growth per level at the top of `core/enemies.py`; each enemy's own stats and

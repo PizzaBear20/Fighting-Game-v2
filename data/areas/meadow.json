@@ -1,25 +1,33 @@
 {
   "name": "Green Meadow",
-  "description": "Rolling fields around a quiet town, with a dojo in the hills, another by the river and mountains to the north-west. Enemies wait around the map, tougher the farther you go.",
+  "description": "Rolling fields around a quiet town, with a river to the east and mountains to the north-west. Training spots for every stat are spread around, and enemies wait on the map, tougher the farther you go.",
   "start": [6, 3],
-  "legend": ". grass   f forest   ^ mountain   ~ water   T town   D dojo",
+  "legend": ". grass   f forest   ^ mountain   ~ water   T town",
   "rows": [
     "^^^^ff........~~",
     "^^^fff...f....~~",
     "^^ff.....ff..~~.",
     "^f....T.......~.",
-    "ff.........D..~.",
+    "ff............~.",
     ".....~~~......~.",
     "....~~~~~.....T.",
     "..f..~~~.....~~.",
     ".fff.......~~~..",
-    "ffff..D...~~~..."
+    "ffff......~~~..."
+  ],
+  "spots": [
+    {"stat": "speed", "at": [4, 3]},
+    {"stat": "strength", "at": [6, 0]},
+    {"stat": "health", "at": [8, 5]},
+    {"stat": "defense", "at": [11, 4]},
+    {"stat": "mana", "at": [6, 9]},
+    {"stat": "battleIQ", "at": [12, 1]}
   ],
   "npcs": [
     {"id": "fieldSlime", "enemy": "slime", "level": 1, "at": [8, 3]},
     {"id": "pondHopper", "enemy": "hopper", "level": 2, "at": [4, 5]},
     {"id": "hillSprout", "enemy": "sprout", "level": 3, "at": [9, 1]},
-    {"id": "dojoBandit", "enemy": "bandit", "level": 4, "at": [12, 4], "name": "Dojo Bandit"},
+    {"id": "dojoBandit", "enemy": "bandit", "level": 4, "at": [12, 4], "name": "Bandit Brawler"},
     {"id": "riverBandit", "enemy": "bandit", "level": 5, "at": [12, 7]},
     {"id": "woodsWolf", "enemy": "wolf", "level": 4, "at": [3, 8]},
     {"id": "mountainWolf", "enemy": "wolf", "level": 5, "at": [2, 2], "name": "Mountain Wolf"},
